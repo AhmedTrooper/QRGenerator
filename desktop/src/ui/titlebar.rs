@@ -1,0 +1,410 @@
+use gpui::{
+    AnyElement, Bounds, Context, CursorStyle, Decorations, HitboxBehavior, MouseButton, Pixels,
+    Point, ResizeEdge, Size, Window, WindowControlArea, div, point, prelude::*, px, rgb,
+    transparent_black,
+};
+
+use crate::server::ServerStatus;
+use crate::ui::responsive::LayoutMetrics;
+use crate::ui::theme::{AppThemeId, ThemePalette};
+
+/// Wraps the application's root UI inside a custom client-side border/resize frame when
+/// `window_decorations()` is `Decorations::Client`.
+pub fn wrap_client_frame(
+    window: &mut Window,
+    palette: ThemePalette,
+    content: impl IntoElement,
+) -> AnyElement {
+    let decorations = window.window_decorations();
+    let resize_border = px(6.0);
+    let rounding = px(10.0);
+
+    match decorations {
+        Decorations::Server => div()
+            .size_full()
+            .bg(palette.bg)
+            .text_color(palette.text)
+            .child(content)
+            .into_any_element(),
+        Decorations::Client { tiling } => {
+            window.set_client_inset(px(0.0));
+            div()
+                .id("client-window-frame")
+                .size_full()
+                .relative()
+                .bg(transparent_black())
+                .child(
+                    gpui::canvas(
+                        |_bounds, window, _cx| {
+                            window.insert_hitbox(
+                                Bounds::new(
+                                    point(px(0.0), px(0.0)),
+                                    window.window_bounds().get_bounds().size,
+                                ),
+                                HitboxBehavior::Normal,
+                            )
+                        },
+                        move |_bounds, hitbox, window, _cx| {
+                            let mouse = window.mouse_position();
+                            let win_size = window.window_bounds().get_bounds().size;
+                            if let Some(edge) = detect_resize_edge(mouse, resize_border, win_size) {
+                                window.set_cursor_style(cursor_for_edge(edge), &hitbox);
+                            }
+                        },
+                    )
+                    .size_full()
+                    .absolute(),
+                )
+                .on_mouse_down(MouseButton::Left, move |e, window, _cx| {
+                    let win_size = window.window_bounds().get_bounds().size;
+                    if let Some(edge) = detect_resize_edge(e.position, resize_border, win_size) {
+                        window.start_window_resize(edge);
+                    }
+                })
+                .child(
+                    div()
+                        .size_full()
+                        .flex()
+                        .flex_col()
+                        .overflow_hidden()
+                        .bg(palette.bg)
+                        .text_color(palette.text)
+                        .border_color(palette.border)
+                        .when(!tiling.top, |d| d.border_t_1())
+                        .when(!tiling.bottom, |d| d.border_b_1())
+                        .when(!tiling.left, |d| d.border_l_1())
+                        .when(!tiling.right, |d| d.border_r_1())
+                        .when(!(tiling.top || tiling.left), |d| d.rounded_tl(rounding))
+                        .when(!(tiling.top || tiling.right), |d| d.rounded_tr(rounding))
+                        .when(!(tiling.bottom || tiling.left), |d| d.rounded_bl(rounding))
+                        .when(!(tiling.bottom || tiling.right), |d| d.rounded_br(rounding))
+                        .child(content),
+                )
+                .into_any_element()
+        }
+    }
+}
+
+/// Renders the custom frameless titlebar with brand badge, live Axum pill,
+/// Dark->White theme switcher, draggable region, and window controls.
+#[allow(clippy::too_many_arguments)]
+pub fn render_custom_titlebar<V: 'static>(
+    window: &mut Window,
+    cx: &mut Context<V>,
+    palette: ThemePalette,
+    metrics: LayoutMetrics,
+    current_theme: AppThemeId,
+    server_status: &ServerStatus,
+    on_select_theme: impl Fn(&mut V, AppThemeId, &mut Window, &mut Context<V>) + Copy + 'static,
+    on_toggle_server: impl Fn(&mut V, &mut Window, &mut Context<V>) + Copy + 'static,
+) -> AnyElement {
+    let is_maximized = window.is_maximized();
+    let (server_label, server_online) = match server_status {
+        ServerStatus::Running { port, .. } => (format!("Axum :{port}"), true),
+        ServerStatus::Stopped => ("Axum Off".to_string(), false),
+        ServerStatus::Error(_) => ("Axum Err".to_string(), false),
+    };
+
+    let swatch_size = px((16.0 * metrics.scale).round().clamp(14.0, 28.0));
+    let btn_w = px((32.0 * metrics.scale).round());
+    let btn_h = px((26.0 * metrics.scale).round());
+
+    div()
+        .id("custom-titlebar")
+        .w_full()
+        .h(metrics.titlebar_height)
+        .px(px((12.0 * metrics.scale).round()))
+        .bg(palette.titlebar)
+        .border_b_1()
+        .border_color(palette.border)
+        .flex()
+        .flex_row()
+        .items_center()
+        .justify_between()
+        .gap(px((8.0 * metrics.scale).round()))
+        // Drag area covers the titlebar background; interactive buttons stop propagation.
+        .window_control_area(WindowControlArea::Drag)
+        .on_mouse_down(MouseButton::Left, |e, window, _cx| {
+            if e.click_count >= 2 {
+                window.zoom_window();
+            } else {
+                window.start_window_move();
+            }
+        })
+        .on_mouse_down(MouseButton::Right, |e, window, _cx| {
+            window.show_window_menu(e.position);
+        })
+        // Left cluster: Brand emblem + Title + Responsive tier + Server pill
+        .child(
+            div()
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap(px((8.0 * metrics.scale).round()))
+                .child(render_brand_emblem(palette, metrics.scale))
+                .child(
+                    div()
+                        .text_size(metrics.text_sm)
+                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                        .text_color(palette.text)
+                        .child("QRGenerator"),
+                )
+                .when(!metrics.compact_titlebar, |el| {
+                    el.child(
+                        div()
+                            .px(px(6.0))
+                            .py(px(2.0))
+                            .rounded(px(5.0))
+                            .bg(palette.surface_alt)
+                            .border_1()
+                            .border_color(palette.border)
+                            .text_size(metrics.text_xs)
+                            .text_color(palette.text_muted)
+                            .child(metrics.viewport_class.label()),
+                    )
+                })
+                .child(
+                    div()
+                        .id("titlebar-axum-pill")
+                        .cursor_pointer()
+                        .px(px((8.0 * metrics.scale).round()))
+                        .py(px((3.0 * metrics.scale).round()))
+                        .rounded(px(999.0))
+                        .border_1()
+                        .border_color(if server_online {
+                            palette.success
+                        } else {
+                            palette.border
+                        })
+                        .bg(if server_online {
+                            palette.success_soft()
+                        } else {
+                            palette.surface_alt.into()
+                        })
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .gap(px(5.0))
+                        .on_mouse_down(MouseButton::Left, |_, _, cx| {
+                            cx.stop_propagation();
+                        })
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            on_toggle_server(this, window, cx);
+                        }))
+                        .child(
+                            div()
+                                .w(px((7.0 * metrics.scale).round()))
+                                .h(px((7.0 * metrics.scale).round()))
+                                .rounded(px(999.0))
+                                .bg(if server_online {
+                                    palette.success
+                                } else {
+                                    palette.text_muted
+                                }),
+                        )
+                        .child(
+                            div()
+                                .text_size(metrics.text_xs)
+                                .font_weight(gpui::FontWeight::MEDIUM)
+                                .text_color(if server_online {
+                                    palette.success
+                                } else {
+                                    palette.text_muted
+                                })
+                                .child(server_label),
+                        ),
+                ),
+        )
+        // Center drag spacer
+        .child(div().flex_1().h_full())
+        // Right cluster: Dark->White 6-swatch theme strip + Window controls
+        .child(
+            div()
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap(px((8.0 * metrics.scale).round()))
+                .child(
+                    div()
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .gap(px((4.0 * metrics.scale).round()))
+                        .px(px((6.0 * metrics.scale).round()))
+                        .py(px((3.0 * metrics.scale).round()))
+                        .rounded(px(999.0))
+                        .bg(palette.surface)
+                        .border_1()
+                        .border_color(palette.border)
+                        .children(
+                            AppThemeId::all()
+                                .into_iter()
+                                .enumerate()
+                                .map(|(idx, theme)| {
+                                    let is_active = theme == current_theme;
+                                    div()
+                                        .id(("theme-swatch", idx))
+                                        .cursor_pointer()
+                                        .w(swatch_size)
+                                        .h(swatch_size)
+                                        .rounded(px(999.0))
+                                        .bg(rgb(theme.bg_hex()))
+                                        .border_2()
+                                        .border_color(if is_active {
+                                            palette.accent
+                                        } else {
+                                            palette.border
+                                        })
+                                        .hover(|s| s.border_color(palette.text))
+                                        .on_mouse_down(MouseButton::Left, |_, _, cx| {
+                                            cx.stop_propagation();
+                                        })
+                                        .on_click(cx.listener(move |this, _, window, cx| {
+                                            on_select_theme(this, theme, window, cx);
+                                        }))
+                                }),
+                        ),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .gap(px(4.0))
+                        .child(
+                            div()
+                                .id("win-btn-min")
+                                .cursor_pointer()
+                                .w(btn_w)
+                                .h(btn_h)
+                                .rounded(px(6.0))
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .text_size(metrics.text_sm)
+                                .text_color(palette.text_muted)
+                                .hover(|s| s.bg(palette.hover).text_color(palette.text))
+                                .on_mouse_down(MouseButton::Left, |_, _, cx| {
+                                    cx.stop_propagation();
+                                })
+                                .on_click(|_, window, _| {
+                                    window.minimize_window();
+                                })
+                                .child("—"),
+                        )
+                        .child(
+                            div()
+                                .id("win-btn-max")
+                                .cursor_pointer()
+                                .w(btn_w)
+                                .h(btn_h)
+                                .rounded(px(6.0))
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .text_size(metrics.text_sm)
+                                .text_color(palette.text_muted)
+                                .hover(|s| s.bg(palette.hover).text_color(palette.text))
+                                .on_mouse_down(MouseButton::Left, |_, _, cx| {
+                                    cx.stop_propagation();
+                                })
+                                .on_click(|_, window, _| {
+                                    window.zoom_window();
+                                })
+                                .child(if is_maximized { "❐" } else { "□" }),
+                        )
+                        .child(
+                            div()
+                                .id("win-btn-close")
+                                .cursor_pointer()
+                                .w(btn_w)
+                                .h(btn_h)
+                                .rounded(px(6.0))
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .text_size(metrics.text_base)
+                                .text_color(palette.text_muted)
+                                .hover(|s| s.bg(palette.danger).text_color(rgb(0xFFFFFF)))
+                                .on_mouse_down(MouseButton::Left, |_, _, cx| {
+                                    cx.stop_propagation();
+                                })
+                                .on_click(|_, window, _| {
+                                    window.remove_window();
+                                })
+                                .child("×"),
+                        ),
+                ),
+        )
+        .into_any_element()
+}
+
+fn render_brand_emblem(palette: ThemePalette, scale: f32) -> AnyElement {
+    let box_sz = px((20.0 * scale).round());
+    let cell = px((5.0 * scale).round());
+
+    div()
+        .w(box_sz)
+        .h(box_sz)
+        .rounded(px(5.0))
+        .bg(palette.accent_soft())
+        .border_1()
+        .border_color(palette.accent)
+        .flex()
+        .flex_col()
+        .items_center()
+        .justify_center()
+        .gap(px((2.0 * scale).round()))
+        .child(
+            div()
+                .flex()
+                .flex_row()
+                .gap(px((2.0 * scale).round()))
+                .child(div().w(cell).h(cell).rounded(px(1.5)).bg(palette.accent))
+                .child(div().w(cell).h(cell).rounded(px(1.5)).bg(palette.text)),
+        )
+        .child(
+            div()
+                .flex()
+                .flex_row()
+                .gap(px((2.0 * scale).round()))
+                .child(div().w(cell).h(cell).rounded(px(1.5)).bg(palette.text))
+                .child(div().w(cell).h(cell).rounded(px(1.5)).bg(palette.accent)),
+        )
+        .into_any_element()
+}
+
+fn detect_resize_edge(
+    pos: Point<Pixels>,
+    border: Pixels,
+    win_size: Size<Pixels>,
+) -> Option<ResizeEdge> {
+    if pos.y < border && pos.x < border {
+        Some(ResizeEdge::TopLeft)
+    } else if pos.y < border && pos.x > win_size.width - border {
+        Some(ResizeEdge::TopRight)
+    } else if pos.y < border {
+        Some(ResizeEdge::Top)
+    } else if pos.y > win_size.height - border && pos.x < border {
+        Some(ResizeEdge::BottomLeft)
+    } else if pos.y > win_size.height - border && pos.x > win_size.width - border {
+        Some(ResizeEdge::BottomRight)
+    } else if pos.y > win_size.height - border {
+        Some(ResizeEdge::Bottom)
+    } else if pos.x < border {
+        Some(ResizeEdge::Left)
+    } else if pos.x > win_size.width - border {
+        Some(ResizeEdge::Right)
+    } else {
+        None
+    }
+}
+
+fn cursor_for_edge(edge: ResizeEdge) -> CursorStyle {
+    match edge {
+        ResizeEdge::Top | ResizeEdge::Bottom => CursorStyle::ResizeUpDown,
+        ResizeEdge::Left | ResizeEdge::Right => CursorStyle::ResizeLeftRight,
+        ResizeEdge::TopLeft | ResizeEdge::BottomRight => CursorStyle::ResizeUpLeftDownRight,
+        ResizeEdge::TopRight | ResizeEdge::BottomLeft => CursorStyle::ResizeUpRightDownLeft,
+    }
+}

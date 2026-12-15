@@ -1,0 +1,19 @@
+[package]
+name = "qrgenerator"
+version = "0.1.0"
+edition = "2024"
+description = "Native GPUI desktop QR generator and Axum + Tokio LAN file streaming & clipboard bridge"
+
+[dependencies]
+anyhow = "1"
+axum = "0.8"
+gpui = "0.3.0"
+gpui_platform = { version = "0.3.0", features = ["font-kit", "wayland", "x11"] }
+mime_guess = "2"
+percent-encoding = "2"
+qrcode = "0.14"
+rand = "0.9"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["fs", "io-util", "macros", "net", "rt-multi-thread", "signal", "sync", "time"] }
+tokio-util = { version = "0.7", features = ["io"] }

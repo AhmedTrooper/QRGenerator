@@ -1,0 +1,26 @@
+repos:
+  - repo: local
+    hooks:
+      - id: tracker-sync
+        name: Ensure PROJECT.md tracker is updated with code changes
+        entry: bash -c 'git diff --cached --name-only | grep -qE "^(desktop/src/|desktop/Cargo\.toml|Makefile)" && ! git diff --cached --name-only | grep -qx "PROJECT.md" && echo "Update and stage PROJECT.md before committing." && exit 1 || exit 0'
+        language: system
+        pass_filenames: false
+      - id: cargo-fmt
+        name: cargo fmt check
+        entry: cargo fmt --manifest-path desktop/Cargo.toml --all -- --check
+        language: system
+        pass_filenames: false
+        files: ^desktop/.*\.rs$
+      - id: cargo-clippy
+        name: cargo clippy (-D warnings)
+        entry: cargo clippy --manifest-path desktop/Cargo.toml --all-targets -- -D warnings
+        language: system
+        pass_filenames: false
+        files: ^desktop/(src/.*\.rs|Cargo\.toml)$
+      - id: cargo-test
+        name: cargo test
+        entry: cargo test --manifest-path desktop/Cargo.toml --all-targets
+        language: system
+        pass_filenames: false
+        files: ^desktop/(src/.*\.rs|Cargo\.toml)$

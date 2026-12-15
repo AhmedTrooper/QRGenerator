@@ -1,0 +1,67 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+staged_files="$(git diff --cached --name-only --diff-filter=ACM)"
+
+if [ -z "$staged_files" ]; then
+    exit 0
+fi
+
+# 1. Block secrets or nested .git directories from being staged.
+while IFS= read -r file; do
+    case "$file" in
+        .env|.env.*|*.pem|*.key)
+            echo "ERROR: Refusing to commit sensitive file: $file"
+            exit 1
+            ;;
+        */.git|*/.git/*)
+            echo "ERROR: Refusing to commit nested .git path: $file"
+            exit 1
+            ;;
+    esac
+done <<< "$staged_files"
+
+# 2. Enforce fresh PROJECT.md tracker when code or build files change.
+needs_tracker=0
+has_tracker=0
+has_rust=0
+
+while IFS= read -r file; do
+    case "$file" in
+        PROJECT.md)
+            has_tracker=1
+            ;;
+        desktop/src/*|desktop/Cargo.toml|Makefile)
+            needs_tracker=1
+            ;;
+    esac
+    case "$file" in
+        *.rs|desktop/Cargo.toml)
+            has_rust=1
+            ;;
+    esac
+done <<< "$staged_files"
+
+if [ "$needs_tracker" -eq 1 ] && [ "$has_tracker" -eq 0 ] && [ "${ALLOW_STALE_TRACKER:-0}" != "1" ]; then
+    echo "ERROR: Code/build changes staged without updating PROJECT.md."
+    echo "Update PROJECT.md (status, checklist, Last Updated) and 'git add PROJECT.md' before committing."
+    echo "(Emergency override: ALLOW_STALE_TRACKER=1 git commit ...)"
+    exit 1
+fi
+
+# 3. Validate PROJECT.md structure if staged.
+if [ "$has_tracker" -eq 1 ]; then
+    make tracker-check >/dev/null
+fi
+
+# 4. Run Rust formatting, clippy lint, and test suite when Rust files are staged.
+if [ "$has_rust" -eq 1 ]; then
+    echo "[pre-commit] Running cargo fmt --check..."
+    cargo fmt --manifest-path desktop/Cargo.toml --all -- --check
+
+    echo "[pre-commit] Running cargo clippy..."
+    cargo clippy --manifest-path desktop/Cargo.toml --all-targets -- -D warnings
+
+    echo "[pre-commit] Running cargo test..."
+    cargo test --manifest-path desktop/Cargo.toml --all-targets
+fi

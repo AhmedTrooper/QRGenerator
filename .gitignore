@@ -1,0 +1,37 @@
+# Rust / Cargo
+/target/
+**/target/
+**/*.rs.bk
+*.pdb
+
+# OS & Desktop artifacts
+.DS_Store
+.AppleDouble
+.LSOverride
+Thumbs.db
+desktop.ini
+ehthumbs.db
+
+# Editors & IDEs
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+*.iml
+
+# Environment & Secrets
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+
+# Logs, Temp, Caches & Build artifacts
+*.log
+*.tmp
+*.bak
+tmp/
+dist/
+.cache/
+.pre-commit-cache/
