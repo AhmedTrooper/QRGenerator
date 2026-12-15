@@ -79,8 +79,8 @@ make smoke          # Run GPUI native frameless window 2-frame smoke test
 
 > **Policy:** Update this section before every commit that touches `desktop/src/`, `desktop/Cargo.toml`, or `Makefile`. The `.githooks/pre-commit` hook blocks commits when code changes are staged without `PROJECT.md`.
 
-**Last Updated:** 2026-12-16 03:40 +06:00  
-**Overall Progress:** 100% (App icons, OS packaging, and 5-target GitHub Actions release workflow verified)
+**Last Updated:** 2026-12-16 03:44 +06:00  
+**Overall Progress:** 100% (Fixed TextInput EventEmitter re-entrancy + live smoke test mutation verified)
 
 | Area | Deliverable | Status | Progress | Verification Notes |
 | --- | --- | --- | --- | --- |

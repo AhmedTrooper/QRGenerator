@@ -1,12 +1,16 @@
 use gpui::{
-    ClipboardItem, Context, CursorStyle, FocusHandle, Focusable, KeyDownEvent, MouseButton, Render,
-    SharedString, Window, div, prelude::*, px,
+    ClipboardItem, Context, CursorStyle, EventEmitter, FocusHandle, Focusable, KeyDownEvent,
+    MouseButton, Render, SharedString, Window, div, prelude::*, px,
 };
 
 use crate::ui::responsive::LayoutMetrics;
 use crate::ui::theme::ThemePalette;
 
-type OnChangeCallback = Box<dyn Fn(&str, &mut Context<TextInput>)>;
+/// Events emitted by [`TextInput`] after its text buffer mutates.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TextInputEvent {
+    Changed,
+}
 
 /// Native GPUI text input field with full UTF-8 cursor navigation and clipboard shortcuts.
 pub struct TextInput {
@@ -18,8 +22,9 @@ pub struct TextInput {
     multiline: bool,
     palette: ThemePalette,
     metrics: LayoutMetrics,
-    on_change: Option<OnChangeCallback>,
 }
+
+impl EventEmitter<TextInputEvent> for TextInput {}
 
 impl TextInput {
     pub fn new(
@@ -41,12 +46,7 @@ impl TextInput {
             multiline,
             palette,
             metrics,
-            on_change: None,
         }
-    }
-
-    pub fn set_on_change(&mut self, callback: impl Fn(&str, &mut Context<Self>) + 'static) {
-        self.on_change = Some(Box::new(callback));
     }
 
     pub fn update_appearance(&mut self, palette: ThemePalette, metrics: LayoutMetrics) {
@@ -73,10 +73,7 @@ impl TextInput {
     }
 
     fn emit_change(&mut self, cx: &mut Context<Self>) {
-        let snapshot = self.value.clone();
-        if let Some(ref cb) = self.on_change {
-            cb(&snapshot, cx);
-        }
+        cx.emit(TextInputEvent::Changed);
         cx.notify();
     }
 

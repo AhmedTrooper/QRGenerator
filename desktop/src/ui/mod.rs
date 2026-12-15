@@ -12,7 +12,8 @@ use std::time::Duration;
 use gpui::{
     Animation, AnimationExt as _, AnyElement, ClipboardItem, Context, CursorStyle, ElementId,
     Entity, ExternalPaths, FocusHandle, Focusable, KeyDownEvent, MouseButton, PathPromptOptions,
-    Render, SharedString, Window, div, ease_in_out, prelude::*, pulsating_between, px,
+    Render, SharedString, Subscription, Window, div, ease_in_out, prelude::*, pulsating_between,
+    px,
 };
 
 use crate::network;
@@ -21,7 +22,7 @@ use crate::server::{ServerController, ServerStatus, ShareState, SharedFileSnapsh
 use crate::ui::components::{ButtonSize, ButtonVariant, shadcn_badge, shadcn_button, shadcn_card};
 use crate::ui::qr_canvas::render_qr_canvas;
 use crate::ui::responsive::LayoutMetrics;
-use crate::ui::text_input::TextInput;
+use crate::ui::text_input::{TextInput, TextInputEvent};
 use crate::ui::theme::{AppThemeId, ButtonRadius, ThemePalette};
 use crate::ui::titlebar::{render_custom_titlebar, wrap_client_frame};
 
@@ -59,6 +60,7 @@ pub struct QrBridgeApp {
     tab_anim_seq: u64,
     qr_anim_seq: u64,
     notice_anim_seq: u64,
+    _subscriptions: Vec<Subscription>,
     share_state: Arc<ShareState>,
     server: Arc<ServerController>,
 }
@@ -106,26 +108,28 @@ impl QrBridgeApp {
             tab_anim_seq: 1,
             qr_anim_seq: 1,
             notice_anim_seq: 0,
+            _subscriptions: Vec::new(),
             share_state,
             server,
         };
 
-        // Recompute QR whenever the native TextInput content mutates.
-        let app_weak = cx.weak_entity();
-        text_input.update(cx, |input, _| {
-            input.set_on_change(move |_text, input_cx| {
-                if let Some(app) = app_weak.upgrade() {
-                    app.update(input_cx, |this, cx| {
-                        this.active_tab = AppTab::LinkAndText;
-                        this.recompute_qr(cx);
-                    });
-                }
-            });
+        // Subscribe via GPUI's deferred EventEmitter queue so TextInput never re-enters itself.
+        let text_sub = cx.subscribe(&text_input, |this, _input, event: &TextInputEvent, cx| {
+            let TextInputEvent::Changed = event;
+            this.active_tab = AppTab::LinkAndText;
+            this.recompute_qr(cx);
         });
+        app._subscriptions.push(text_sub);
 
         app.recompute_qr(cx);
         app.start_telemetry_poller(cx);
         app
+    }
+
+    pub fn smoke_mutate_text(&mut self, next: &str, cx: &mut Context<Self>) {
+        self.text_input.update(cx, |input, cx| {
+            input.set_value(next.to_string(), cx);
+        });
     }
 
     fn start_telemetry_poller(&self, cx: &mut Context<Self>) {

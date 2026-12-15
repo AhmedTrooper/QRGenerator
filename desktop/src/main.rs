@@ -151,15 +151,21 @@ fn run_smoke_test() -> anyhow::Result<()> {
                         ..Default::default()
                     },
                     move |window, cx| {
-                        window.on_next_frame(move |window, _| {
+                        let view = cx.new(|cx| {
+                            QrBridgeApp::new(cx, Arc::clone(&state), Arc::clone(&server), 0)
+                        });
+                        let view_for_frame = view.clone();
+                        window.on_next_frame(move |window, cx| {
+                            // Exercise TextInput -> EventEmitter -> recompute_qr during live frame loop.
+                            view_for_frame.update(cx, |app, cx| {
+                                app.smoke_mutate_text("https://gpui.rs/docs/updated", cx);
+                            });
                             window.on_next_frame(move |window, _| {
                                 *frame_outcome.borrow_mut() = Some(Ok(()));
                                 window.remove_window();
                             });
                         });
-                        cx.new(|cx| {
-                            QrBridgeApp::new(cx, Arc::clone(&state), Arc::clone(&server), 0)
-                        })
+                        view
                     },
                 );
 
