@@ -1,3 +1,4 @@
+pub mod components;
 pub mod qr_canvas;
 pub mod responsive;
 pub mod text_input;
@@ -9,18 +10,19 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use gpui::{
-    AnyElement, ClipboardItem, Context, CursorStyle, Entity, ExternalPaths, FocusHandle, Focusable,
-    KeyDownEvent, MouseButton, PathPromptOptions, Render, SharedString, Window, div, prelude::*,
-    px,
+    Animation, AnimationExt as _, AnyElement, ClipboardItem, Context, CursorStyle, ElementId,
+    Entity, ExternalPaths, FocusHandle, Focusable, KeyDownEvent, MouseButton, PathPromptOptions,
+    Render, SharedString, Window, div, ease_in_out, prelude::*, pulsating_between, px,
 };
 
 use crate::network;
 use crate::qr::{QrEcLevel, QrMatrix};
 use crate::server::{ServerController, ServerStatus, ShareState, SharedFileSnapshot};
+use crate::ui::components::{ButtonSize, ButtonVariant, shadcn_badge, shadcn_button, shadcn_card};
 use crate::ui::qr_canvas::render_qr_canvas;
 use crate::ui::responsive::LayoutMetrics;
 use crate::ui::text_input::TextInput;
-use crate::ui::theme::{AppThemeId, ThemePalette};
+use crate::ui::theme::{AppThemeId, ButtonRadius, ThemePalette};
 use crate::ui::titlebar::{render_custom_titlebar, wrap_client_frame};
 
 /// Active top-level workspace mode inside the native desktop window.
@@ -41,6 +43,7 @@ pub enum TextDeliveryMode {
 pub struct QrBridgeApp {
     focus_handle: FocusHandle,
     theme: AppThemeId,
+    button_radius: ButtonRadius,
     active_tab: AppTab,
     delivery_mode: TextDeliveryMode,
     ec_level: QrEcLevel,
@@ -53,6 +56,9 @@ pub struct QrBridgeApp {
     lan_ips: Vec<String>,
     lan_ip_index: usize,
     status_notice: Option<(String, bool)>,
+    tab_anim_seq: u64,
+    qr_anim_seq: u64,
+    notice_anim_seq: u64,
     share_state: Arc<ShareState>,
     server: Arc<ServerController>,
 }
@@ -65,7 +71,7 @@ impl QrBridgeApp {
         preferred_port: u16,
     ) -> Self {
         let initial_text = "https://gpui.rs/docs/".to_string();
-        let theme = AppThemeId::Obsidian;
+        let theme = AppThemeId::ZincDark;
         let palette = theme.palette();
         let default_metrics = LayoutMetrics::from_size(gpui::size(px(1160.0), px(740.0)));
         let lan_ips = network::discover_lan_ips();
@@ -84,6 +90,7 @@ impl QrBridgeApp {
         let mut app = Self {
             focus_handle: cx.focus_handle(),
             theme,
+            button_radius: ButtonRadius::Rounded,
             active_tab: AppTab::LinkAndText,
             delivery_mode: TextDeliveryMode::DirectQr,
             ec_level: QrEcLevel::Medium,
@@ -96,6 +103,9 @@ impl QrBridgeApp {
             lan_ips,
             lan_ip_index: 0,
             status_notice: None,
+            tab_anim_seq: 1,
+            qr_anim_seq: 1,
+            notice_anim_seq: 0,
             share_state,
             server,
         };
@@ -153,6 +163,7 @@ impl QrBridgeApp {
 
     fn set_notice(&mut self, msg: impl Into<String>, is_error: bool, cx: &mut Context<Self>) {
         self.status_notice = Some((msg.into(), is_error));
+        self.notice_anim_seq = self.notice_anim_seq.wrapping_add(1);
         cx.notify();
     }
 
@@ -213,6 +224,11 @@ impl QrBridgeApp {
 
     fn recompute_qr(&mut self, cx: &mut Context<Self>) {
         let (target, _) = self.active_qr_target(cx);
+        let prev_payload = self
+            .cached_qr
+            .as_ref()
+            .map(|m| (m.payload.clone(), m.ec_level));
+
         if target.is_empty() {
             self.cached_qr = None;
             self.qr_error = None;
@@ -222,8 +238,13 @@ impl QrBridgeApp {
 
         match QrMatrix::generate(&target, self.ec_level) {
             Ok(matrix) => {
+                let changed =
+                    prev_payload.as_ref() != Some(&(matrix.payload.clone(), matrix.ec_level));
                 self.cached_qr = Some(matrix);
                 self.qr_error = None;
+                if changed {
+                    self.qr_anim_seq = self.qr_anim_seq.wrapping_add(1);
+                }
             }
             Err(err) => {
                 self.cached_qr = None;
@@ -231,6 +252,14 @@ impl QrBridgeApp {
             }
         }
         cx.notify();
+    }
+
+    fn switch_tab(&mut self, tab: AppTab, cx: &mut Context<Self>) {
+        if self.active_tab != tab {
+            self.active_tab = tab;
+            self.tab_anim_seq = self.tab_anim_seq.wrapping_add(1);
+            self.recompute_qr(cx);
+        }
     }
 
     fn toggle_server(&mut self, cx: &mut Context<Self>) {
@@ -285,7 +314,10 @@ impl QrBridgeApp {
         }
 
         if added_count > 0 {
-            self.active_tab = AppTab::FileStream;
+            if self.active_tab != AppTab::FileStream {
+                self.active_tab = AppTab::FileStream;
+                self.tab_anim_seq = self.tab_anim_seq.wrapping_add(1);
+            }
             if !self.server.is_running() {
                 let _ = self.server.start(self.preferred_port);
             }
@@ -344,7 +376,7 @@ impl QrBridgeApp {
             self.text_input.update(cx, |input, cx| {
                 input.set_value(text, cx);
             });
-            self.active_tab = AppTab::LinkAndText;
+            self.switch_tab(AppTab::LinkAndText, cx);
             self.recompute_qr(cx);
             self.set_notice("Pasted clipboard into QR composer", false, cx);
         } else {
@@ -378,19 +410,38 @@ impl QrBridgeApp {
 
     fn render_left_pane(&mut self, metrics: LayoutMetrics, cx: &mut Context<Self>) -> AnyElement {
         let p = self.theme.palette();
+        let r = self.button_radius;
+
+        let active_panel = match self.active_tab {
+            AppTab::LinkAndText => self.render_text_panel(metrics, cx),
+            AppTab::FileStream => self.render_file_stream_panel(metrics, cx),
+        };
+
+        let animated_panel = div()
+            .id(ElementId::NamedInteger(
+                SharedString::from("tab-panel-motion"),
+                self.tab_anim_seq,
+            ))
+            .w_full()
+            .child(active_panel)
+            .with_animation(
+                ElementId::NamedInteger(SharedString::from("tab-panel-anim"), self.tab_anim_seq),
+                Animation::new(Duration::from_millis(190)).with_easing(ease_in_out),
+                |el, delta| el.opacity(0.55 + 0.45 * delta).mt(px((1.0 - delta) * 7.0)),
+            );
 
         div()
             .flex()
             .flex_col()
             .gap(metrics.gap)
             .when(!metrics.is_stacked, |el| el.flex_1().min_w(px(0.0)))
-            // Mode Switcher Bar
+            // shadcn <TabsList> segmented switcher
             .child(
                 div()
                     .w_full()
                     .p(px((4.0 * metrics.scale).round()))
-                    .rounded(px(10.0))
-                    .bg(p.surface)
+                    .rounded(r.card_px(metrics.scale))
+                    .bg(p.muted)
                     .border_1()
                     .border_color(p.border)
                     .flex()
@@ -411,11 +462,8 @@ impl QrBridgeApp {
                         cx,
                     )),
             )
-            // Active Mode Card
-            .child(match self.active_tab {
-                AppTab::LinkAndText => self.render_text_panel(metrics, cx),
-                AppTab::FileStream => self.render_file_stream_panel(metrics, cx),
-            })
+            // Animated Active Panel
+            .child(animated_panel)
             .into_any_element()
     }
 
@@ -429,33 +477,44 @@ impl QrBridgeApp {
     ) -> AnyElement {
         let p = self.theme.palette();
         let active = self.active_tab == tab;
+        let radius = self.button_radius.button_px(metrics.scale);
+
         div()
             .id(id)
             .flex_1()
             .cursor_pointer()
             .h(metrics.button_height)
-            .rounded(px(7.0))
+            .rounded(radius)
             .flex()
             .items_center()
             .justify_center()
-            .bg(if active { p.accent } else { p.surface })
+            .bg(if active {
+                p.card
+            } else {
+                gpui::transparent_black().into()
+            })
+            .when(active, |el| {
+                el.border_1()
+                    .border_color(p.border)
+                    .shadow(p.button_shadow())
+            })
             .text_size(metrics.text_sm)
             .font_weight(if active {
                 gpui::FontWeight::SEMIBOLD
             } else {
                 gpui::FontWeight::MEDIUM
             })
-            .text_color(if active { p.accent_fg } else { p.text_muted })
+            .text_color(if active { p.text } else { p.text_muted })
             .hover(|s| {
                 if active {
                     s
                 } else {
-                    s.bg(p.hover).text_color(p.text)
+                    s.bg(p.secondary_hover).text_color(p.text)
                 }
             })
+            .active(|s| s.opacity(0.82))
             .on_click(cx.listener(move |this, _, _, cx| {
-                this.active_tab = tab;
-                this.recompute_qr(cx);
+                this.switch_tab(tab, cx);
             }))
             .child(label)
             .into_any_element()
@@ -463,16 +522,13 @@ impl QrBridgeApp {
 
     fn render_text_panel(&mut self, metrics: LayoutMetrics, cx: &mut Context<Self>) -> AnyElement {
         let p = self.theme.palette();
+        let r = self.button_radius;
         let char_count = self.text_input.read(cx).value().chars().count();
+        let is_empty = char_count == 0;
         let is_long = char_count > 240;
+        let has_qr = self.cached_qr.is_some();
 
-        div()
-            .w_full()
-            .p(metrics.card_pad)
-            .rounded(px(12.0))
-            .bg(p.surface)
-            .border_1()
-            .border_color(p.border)
+        shadcn_card(p, metrics, r)
             .flex()
             .flex_col()
             .gap(metrics.gap)
@@ -485,38 +541,56 @@ impl QrBridgeApp {
                     .gap(px(8.0))
                     .child(
                         div()
-                            .text_size(metrics.text_lg)
-                            .font_weight(gpui::FontWeight::SEMIBOLD)
-                            .text_color(p.text)
-                            .child("Link or Text to Copy on Mobile"),
+                            .flex()
+                            .flex_col()
+                            .gap(px(2.0))
+                            .child(
+                                div()
+                                    .text_size(metrics.text_lg)
+                                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                                    .text_color(p.text)
+                                    .child("Link or Text to Copy on Mobile"),
+                            )
+                            .child(
+                                div()
+                                    .text_size(metrics.text_xs)
+                                    .text_color(p.text_muted)
+                                    .child("Type or paste any URL or snippet to encode instantly"),
+                            ),
                     )
-                    .child(
-                        div()
-                            .text_size(metrics.text_xs)
-                            .text_color(if is_long { p.warning } else { p.text_muted })
-                            .child(format!("{char_count} chars")),
-                    ),
+                    .child(shadcn_badge(
+                        format!("{char_count} chars"),
+                        p,
+                        metrics,
+                        is_long,
+                    )),
             )
             .child(self.text_input.clone())
-            // Action Row
+            // Action Row with shadcn Button variants + disabled not-allowed cursors
             .child(
                 div()
                     .flex()
                     .flex_row()
                     .flex_wrap()
                     .gap(px((8.0 * metrics.scale).round()))
-                    .child(action_pill(
+                    .child(shadcn_button(
                         "btn-paste",
                         "Paste Clipboard",
+                        ButtonVariant::Secondary,
+                        ButtonSize::Default,
+                        r,
                         false,
                         p,
                         metrics,
                         cx.listener(|this, _, _, cx| this.paste_from_clipboard(cx)),
                     ))
-                    .child(action_pill(
+                    .child(shadcn_button(
                         "btn-clear",
                         "Clear",
-                        false,
+                        ButtonVariant::Ghost,
+                        ButtonSize::Default,
+                        r,
+                        is_empty,
                         p,
                         metrics,
                         cx.listener(|this, _, _, cx| {
@@ -524,10 +598,13 @@ impl QrBridgeApp {
                             this.recompute_qr(cx);
                         }),
                     ))
-                    .child(action_pill(
+                    .child(shadcn_button(
                         "btn-export-svg",
                         "Export SVG",
-                        false,
+                        ButtonVariant::Outline,
+                        ButtonSize::Default,
+                        r,
+                        !has_qr,
                         p,
                         metrics,
                         cx.listener(|this, _, _, cx| this.export_qr_svg(cx)),
@@ -536,7 +613,7 @@ impl QrBridgeApp {
             // Delivery Mode & EC Level
             .child(
                 div()
-                    .pt(px((6.0 * metrics.scale).round()))
+                    .pt(px((10.0 * metrics.scale).round()))
                     .border_t_1()
                     .border_color(p.border)
                     .flex()
@@ -561,10 +638,17 @@ impl QrBridgeApp {
                                     .flex()
                                     .flex_row()
                                     .gap(px(6.0))
-                                    .child(action_pill(
+                                    .child(shadcn_button(
                                         "delivery-direct",
                                         "Direct QR",
-                                        self.delivery_mode == TextDeliveryMode::DirectQr,
+                                        if self.delivery_mode == TextDeliveryMode::DirectQr {
+                                            ButtonVariant::Primary
+                                        } else {
+                                            ButtonVariant::Outline
+                                        },
+                                        ButtonSize::Sm,
+                                        r,
+                                        false,
                                         p,
                                         metrics,
                                         cx.listener(|this, _, _, cx| {
@@ -572,10 +656,17 @@ impl QrBridgeApp {
                                             this.recompute_qr(cx);
                                         }),
                                     ))
-                                    .child(action_pill(
+                                    .child(shadcn_button(
                                         "delivery-lan",
                                         "Axum /t/ Stream",
-                                        self.delivery_mode == TextDeliveryMode::LanPlainText,
+                                        if self.delivery_mode == TextDeliveryMode::LanPlainText {
+                                            ButtonVariant::Primary
+                                        } else {
+                                            ButtonVariant::Outline
+                                        },
+                                        ButtonSize::Sm,
+                                        r,
+                                        false,
                                         p,
                                         metrics,
                                         cx.listener(|this, _, _, cx| {
@@ -613,30 +704,40 @@ impl QrBridgeApp {
                                             div()
                                                 .id(("ec-btn", idx))
                                                 .cursor_pointer()
-                                                .px(px((10.0 * metrics.scale).round()))
-                                                .h(px((30.0 * metrics.scale).round()))
-                                                .rounded(px(7.0))
+                                                .px(px((11.0 * metrics.scale).round()))
+                                                .h(px((28.0 * metrics.scale).round()))
+                                                .rounded(r.button_px(metrics.scale))
                                                 .border_1()
                                                 .border_color(if selected {
-                                                    p.accent
+                                                    p.primary
                                                 } else {
                                                     p.border
                                                 })
                                                 .bg(if selected {
-                                                    p.accent
+                                                    p.primary_gradient()
                                                 } else {
-                                                    p.surface_alt
+                                                    p.card.into()
                                                 })
+                                                .shadow(p.button_shadow())
                                                 .flex()
                                                 .items_center()
                                                 .justify_center()
                                                 .text_size(metrics.text_xs)
                                                 .font_weight(gpui::FontWeight::SEMIBOLD)
                                                 .text_color(if selected {
-                                                    p.accent_fg
+                                                    p.primary_fg
                                                 } else {
                                                     p.text
                                                 })
+                                                .hover(|s| {
+                                                    if selected {
+                                                        s.bg(p.primary_hover)
+                                                    } else {
+                                                        s.bg(p.muted)
+                                                            .border_color(p.border_hover)
+                                                    }
+                                                })
+                                                .active(|s| s.opacity(0.82))
                                                 .on_click(cx.listener(move |this, _, _, cx| {
                                                     this.ec_level = ec;
                                                     this.recompute_qr(cx);
@@ -653,13 +754,13 @@ impl QrBridgeApp {
                     el.child(
                         div()
                             .p(px((10.0 * metrics.scale).round()))
-                            .rounded(px(8.0))
-                            .bg(p.surface_alt)
+                            .rounded(r.button_px(metrics.scale))
+                            .bg(p.muted)
                             .border_1()
                             .border_color(p.warning)
                             .text_size(metrics.text_xs)
                             .text_color(p.warning)
-                            .child("Long text makes a dense QR. Tip: switch to 'Axum /t/ Stream' for an ultra-fast tiny QR."),
+                            .child("Long text makes a dense QR. Tip: switch to 'Axum /t/ Stream' for an ultra-fast compact QR."),
                     )
                 },
             )
@@ -672,12 +773,37 @@ impl QrBridgeApp {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let p = self.theme.palette();
+        let r = self.button_radius;
         let files = self.share_state.list_files();
         let stats = self.share_state.stats();
         let events = self.share_state.recent_events();
         let server_running = self.server.is_running();
         let active_ip = self.active_lan_ip().to_string();
         let port = self.active_port();
+
+        let live_beacon: AnyElement = if server_running {
+            div()
+                .id("server-card-pulse-dot")
+                .w(px((8.0 * metrics.scale).round()))
+                .h(px((8.0 * metrics.scale).round()))
+                .rounded_full()
+                .bg(p.success)
+                .with_animation(
+                    "server-card-pulse",
+                    Animation::new(Duration::from_millis(1600))
+                        .repeat()
+                        .with_easing(pulsating_between(0.40, 1.0)),
+                    |el, delta| el.opacity(delta),
+                )
+                .into_any_element()
+        } else {
+            div()
+                .w(px((8.0 * metrics.scale).round()))
+                .h(px((8.0 * metrics.scale).round()))
+                .rounded_full()
+                .bg(p.text_muted)
+                .into_any_element()
+        };
 
         div()
             .w_full()
@@ -686,13 +812,7 @@ impl QrBridgeApp {
             .gap(metrics.gap)
             // Axum Server Control Card
             .child(
-                div()
-                    .w_full()
-                    .p(metrics.card_pad)
-                    .rounded(px(12.0))
-                    .bg(p.surface)
-                    .border_1()
-                    .border_color(p.border)
+                shadcn_card(p, metrics, r)
                     .flex()
                     .flex_col()
                     .gap(px((10.0 * metrics.scale).round()))
@@ -708,13 +828,21 @@ impl QrBridgeApp {
                                 div()
                                     .flex()
                                     .flex_col()
-                                    .gap(px(2.0))
+                                    .gap(px(3.0))
                                     .child(
                                         div()
-                                            .text_size(metrics.text_lg)
-                                            .font_weight(gpui::FontWeight::SEMIBOLD)
-                                            .text_color(p.text)
-                                            .child("Axum + Tokio Streaming Server"),
+                                            .flex()
+                                            .flex_row()
+                                            .items_center()
+                                            .gap(px(7.0))
+                                            .child(live_beacon)
+                                            .child(
+                                                div()
+                                                    .text_size(metrics.text_lg)
+                                                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                                                    .text_color(p.text)
+                                                    .child("Axum + Tokio Streaming Server"),
+                                            ),
                                     )
                                     .child(
                                         div()
@@ -736,21 +864,31 @@ impl QrBridgeApp {
                                     .flex_row()
                                     .flex_wrap()
                                     .gap(px(6.0))
-                                    .child(action_pill(
+                                    .child(shadcn_button(
                                         "btn-toggle-server",
                                         if server_running {
                                             "Stop Server"
                                         } else {
                                             "Start Server"
                                         },
-                                        server_running,
+                                        if server_running {
+                                            ButtonVariant::Destructive
+                                        } else {
+                                            ButtonVariant::Primary
+                                        },
+                                        ButtonSize::Sm,
+                                        r,
+                                        false,
                                         p,
                                         metrics,
                                         cx.listener(|this, _, _, cx| this.toggle_server(cx)),
                                     ))
-                                    .child(action_pill(
+                                    .child(shadcn_button(
                                         "btn-cycle-ip",
-                                        &format!("IP: {active_ip}"),
+                                        format!("IP: {active_ip}"),
+                                        ButtonVariant::Outline,
+                                        ButtonSize::Sm,
+                                        r,
                                         false,
                                         p,
                                         metrics,
@@ -770,30 +908,27 @@ impl QrBridgeApp {
                                 &stats.active_streams.to_string(),
                                 p,
                                 metrics,
+                                r,
                             ))
                             .child(stat_chip(
                                 "Downloads",
                                 &stats.total_downloads.to_string(),
                                 p,
                                 metrics,
+                                r,
                             ))
                             .child(stat_chip(
                                 "Streamed",
                                 &network::format_bytes(stats.total_bytes_streamed),
                                 p,
                                 metrics,
+                                r,
                             )),
                     ),
             )
             // File Drop + Picker + Shared Files List
             .child(
-                div()
-                    .w_full()
-                    .p(metrics.card_pad)
-                    .rounded(px(12.0))
-                    .bg(p.surface)
-                    .border_1()
-                    .border_color(p.border)
+                shadcn_card(p, metrics, r)
                     .flex()
                     .flex_col()
                     .gap(px((10.0 * metrics.scale).round()))
@@ -817,13 +952,16 @@ impl QrBridgeApp {
                                     .flex()
                                     .flex_row()
                                     .gap(px(6.0))
-                                    .child(action_pill(
+                                    .child(shadcn_button(
                                         "btn-default-disp",
                                         if self.default_force_download {
                                             "Default: Download"
                                         } else {
                                             "Default: Stream"
                                         },
+                                        ButtonVariant::Outline,
+                                        ButtonSize::Sm,
+                                        r,
                                         false,
                                         p,
                                         metrics,
@@ -833,17 +971,20 @@ impl QrBridgeApp {
                                             cx.notify();
                                         }),
                                     ))
-                                    .child(action_pill(
+                                    .child(shadcn_button(
                                         "btn-add-files",
                                         "+ Add Files",
-                                        true,
+                                        ButtonVariant::Primary,
+                                        ButtonSize::Sm,
+                                        r,
+                                        false,
                                         p,
                                         metrics,
                                         cx.listener(|this, _, _, cx| this.open_file_picker(cx)),
                                     )),
                             ),
                     )
-                    // Drag & drop target
+                    // Drag & drop target with pointer + active press feel
                     .child(
                         div()
                             .id("file-drop-zone")
@@ -851,17 +992,22 @@ impl QrBridgeApp {
                             .w_full()
                             .py(px((14.0 * metrics.scale).round()))
                             .px(px((12.0 * metrics.scale).round()))
-                            .rounded(px(9.0))
-                            .bg(p.surface_alt)
+                            .rounded(r.button_px(metrics.scale))
+                            .bg(p.muted)
                             .border_1()
                             .border_dashed()
-                            .border_color(p.accent)
+                            .border_color(p.border_hover)
                             .flex()
                             .items_center()
                             .justify_center()
                             .text_size(metrics.text_sm)
                             .text_color(p.text_muted)
-                            .hover(|s| s.bg(p.hover).text_color(p.text))
+                            .hover(|s| {
+                                s.bg(p.secondary_hover)
+                                    .border_color(p.accent)
+                                    .text_color(p.text)
+                            })
+                            .active(|s| s.opacity(0.84))
                             .on_click(cx.listener(|this, _, _, cx| this.open_file_picker(cx)))
                             .on_drop(cx.listener(|this, paths: &ExternalPaths, _, cx| {
                                 this.add_paths(paths.paths().to_vec(), cx);
@@ -875,13 +1021,7 @@ impl QrBridgeApp {
             // Recent Transfer Activity Feed
             .when(!events.is_empty(), |el| {
                 el.child(
-                    div()
-                        .w_full()
-                        .p(metrics.card_pad)
-                        .rounded(px(12.0))
-                        .bg(p.surface)
-                        .border_1()
-                        .border_color(p.border)
+                    shadcn_card(p, metrics, r)
                         .flex()
                         .flex_col()
                         .gap(px(6.0))
@@ -930,6 +1070,8 @@ impl QrBridgeApp {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let p = self.theme.palette();
+        let r = self.button_radius;
+
         if files.is_empty() {
             return div()
                 .py(px((12.0 * metrics.scale).round()))
@@ -970,14 +1112,22 @@ impl QrBridgeApp {
                     .cursor_pointer()
                     .w_full()
                     .p(px((10.0 * metrics.scale).round()))
-                    .rounded(px(9.0))
+                    .rounded(r.button_px(metrics.scale))
                     .bg(if is_selected {
                         p.accent_soft()
                     } else {
-                        p.surface_alt.into()
+                        p.muted.into()
                     })
                     .border_1()
                     .border_color(if is_selected { p.accent } else { p.border })
+                    .hover(|s| {
+                        if is_selected {
+                            s
+                        } else {
+                            s.bg(p.secondary_hover).border_color(p.border_hover)
+                        }
+                    })
+                    .active(|s| s.opacity(0.88))
                     .flex()
                     .flex_col()
                     .gap(px(6.0))
@@ -1012,6 +1162,7 @@ impl QrBridgeApp {
                                         if file.force_download { "DL" } else { "Stream" },
                                         p,
                                         metrics,
+                                        r,
                                         cx.listener(move |this, _, _, cx| {
                                             this.share_state.toggle_file_disposition(&tok_disp);
                                             this.recompute_qr(cx);
@@ -1022,6 +1173,7 @@ impl QrBridgeApp {
                                         "Copy",
                                         p,
                                         metrics,
+                                        r,
                                         cx.listener(move |this, _, _, cx| {
                                             cx.write_to_clipboard(ClipboardItem::new_string(
                                                 url.clone(),
@@ -1037,13 +1189,17 @@ impl QrBridgeApp {
                                         div()
                                             .id(("file-revoke", idx))
                                             .cursor_pointer()
-                                            .px(px(7.0))
-                                            .py(px(3.0))
-                                            .rounded(px(5.0))
+                                            .px(px((8.0 * metrics.scale).round()))
+                                            .py(px((3.0 * metrics.scale).round()))
+                                            .rounded(r.button_px(metrics.scale))
                                             .bg(p.danger_soft())
+                                            .border_1()
+                                            .border_color(p.danger)
                                             .text_size(metrics.text_xs)
                                             .font_weight(gpui::FontWeight::BOLD)
                                             .text_color(p.danger)
+                                            .hover(|s| s.bg(p.danger).text_color(p.danger_fg))
+                                            .active(|s| s.opacity(0.80))
                                             .on_mouse_down(MouseButton::Left, |_, _, cx| {
                                                 cx.stop_propagation();
                                             })
@@ -1090,7 +1246,9 @@ impl QrBridgeApp {
 
     fn render_qr_stage(&self, metrics: LayoutMetrics, cx: &mut Context<Self>) -> AnyElement {
         let p = self.theme.palette();
+        let r = self.button_radius;
         let (target, badge_label) = self.active_qr_target(cx);
+        let has_target = !target.is_empty();
         let stage_width = if metrics.is_stacked {
             None
         } else {
@@ -1099,14 +1257,27 @@ impl QrBridgeApp {
             Some(px(qr_f + pad_f * 2.0 + 36.0))
         };
 
-        div()
-            .when_some(stage_width, |el, w| el.w(w))
-            .when(metrics.is_stacked, |el| el.w_full())
-            .p(metrics.card_pad)
-            .rounded(px(12.0))
-            .bg(p.surface)
+        let animated_plate = div()
+            .id(ElementId::NamedInteger(
+                SharedString::from("qr-plate-wrap"),
+                self.qr_anim_seq,
+            ))
+            .p(px((10.0 * metrics.scale).round()))
+            .rounded(r.card_px(metrics.scale))
+            .bg(p.qr_plate)
             .border_1()
             .border_color(p.border)
+            .shadow(p.card_shadow())
+            .child(render_qr_canvas(self.cached_qr.clone(), metrics.qr_size, p))
+            .with_animation(
+                ElementId::NamedInteger(SharedString::from("qr-plate-anim"), self.qr_anim_seq),
+                Animation::new(Duration::from_millis(220)).with_easing(ease_in_out),
+                |el, delta| el.opacity(0.60 + 0.40 * delta).mt(px((1.0 - delta) * 6.0)),
+            );
+
+        shadcn_card(p, metrics, r)
+            .when_some(stage_width, |el, w| el.w(w))
+            .when(metrics.is_stacked, |el| el.w_full())
             .flex()
             .flex_col()
             .items_center()
@@ -1119,17 +1290,7 @@ impl QrBridgeApp {
                     .items_center()
                     .justify_between()
                     .gap(px(8.0))
-                    .child(
-                        div()
-                            .px(px((9.0 * metrics.scale).round()))
-                            .py(px((4.0 * metrics.scale).round()))
-                            .rounded(px(999.0))
-                            .bg(p.accent_soft())
-                            .text_size(metrics.text_xs)
-                            .font_weight(gpui::FontWeight::SEMIBOLD)
-                            .text_color(p.accent)
-                            .child(badge_label),
-                    )
+                    .child(shadcn_badge(badge_label, p, metrics, true))
                     .child(
                         div()
                             .text_size(metrics.text_xs)
@@ -1147,46 +1308,59 @@ impl QrBridgeApp {
                             )),
                     ),
             )
-            .child(
-                div()
-                    .p(px((10.0 * metrics.scale).round()))
-                    .rounded(px(12.0))
-                    .bg(p.qr_plate)
-                    .border_1()
-                    .border_color(p.border)
-                    .child(render_qr_canvas(self.cached_qr.clone(), metrics.qr_size, p)),
-            )
+            .child(animated_plate)
             .when_some(self.qr_error.clone(), |el, err| {
                 el.child(
                     div()
                         .w_full()
                         .p(px(8.0))
-                        .rounded(px(8.0))
+                        .rounded(r.button_px(metrics.scale))
                         .bg(p.danger_soft())
+                        .border_1()
+                        .border_color(p.danger)
                         .text_size(metrics.text_xs)
                         .text_color(p.danger)
                         .child(err),
                 )
             })
+            // 1-click copyable payload readout box
             .child(
                 div()
+                    .id("qr-target-preview")
                     .w_full()
                     .p(px((10.0 * metrics.scale).round()))
-                    .rounded(px(8.0))
-                    .bg(p.surface_alt)
+                    .rounded(r.button_px(metrics.scale))
+                    .bg(p.muted)
                     .border_1()
                     .border_color(p.border)
-                    .text_size(metrics.text_xs)
-                    .text_color(if target.is_empty() {
-                        p.text_muted
-                    } else {
-                        p.text
+                    .when(has_target, |el| {
+                        el.cursor_pointer()
+                            .hover(|s| s.bg(p.secondary_hover).border_color(p.border_hover))
+                            .active(|s| s.opacity(0.84))
+                            .on_click(cx.listener(|this, _, _, cx| this.copy_qr_target(cx)))
                     })
-                    .child(if target.is_empty() {
-                        "Enter a link/text or share a file to generate a scannable QR code"
-                            .to_string()
-                    } else {
-                        target
+                    .when(!has_target, |el| el.cursor(CursorStyle::Arrow))
+                    .flex()
+                    .flex_col()
+                    .gap(px(3.0))
+                    .child(
+                        div()
+                            .text_size(metrics.text_xs)
+                            .text_color(if has_target { p.text } else { p.text_muted })
+                            .child(if !has_target {
+                                "Enter a link/text or share a file to generate a scannable QR code"
+                                    .to_string()
+                            } else {
+                                target
+                            }),
+                    )
+                    .when(has_target, |el| {
+                        el.child(
+                            div()
+                                .text_size(metrics.text_xs)
+                                .text_color(p.text_muted)
+                                .child("Click to copy target"),
+                        )
                     }),
             )
             .child(
@@ -1194,27 +1368,42 @@ impl QrBridgeApp {
                     .w_full()
                     .flex()
                     .flex_row()
+                    .flex_wrap()
                     .gap(px(8.0))
                     .child(
-                        div()
-                            .id("btn-copy-qr-target")
-                            .flex_1()
-                            .cursor_pointer()
-                            .h(metrics.button_height)
-                            .rounded(px(8.0))
-                            .bg(p.accent)
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .text_size(metrics.text_sm)
-                            .font_weight(gpui::FontWeight::SEMIBOLD)
-                            .text_color(p.accent_fg)
-                            .on_click(cx.listener(|this, _, _, cx| this.copy_qr_target(cx)))
-                            .child("Copy Target"),
+                        shadcn_button(
+                            "btn-copy-qr-target",
+                            "Copy Target",
+                            ButtonVariant::Primary,
+                            ButtonSize::Default,
+                            r,
+                            !has_target,
+                            p,
+                            metrics,
+                            cx.listener(|this, _, _, cx| this.copy_qr_target(cx)),
+                        )
+                        .flex_1(),
                     )
-                    .child(action_pill(
+                    .child(shadcn_button(
+                        "btn-radius-cycle",
+                        r.label(),
+                        ButtonVariant::Outline,
+                        ButtonSize::Default,
+                        r,
+                        false,
+                        p,
+                        metrics,
+                        cx.listener(|this, _, _, cx| {
+                            this.button_radius = this.button_radius.next();
+                            this.set_notice(this.button_radius.label(), false, cx);
+                        }),
+                    ))
+                    .child(shadcn_button(
                         "btn-theme-next",
                         self.theme.name(),
+                        ButtonVariant::Secondary,
+                        ButtonSize::Default,
+                        r,
                         false,
                         p,
                         metrics,
@@ -1264,6 +1453,7 @@ impl Render for QrBridgeApp {
         let left_pane = self.render_left_pane(metrics, cx);
         let qr_stage = self.render_qr_stage(metrics, cx);
         let notice = self.status_notice.clone();
+        let r = self.button_radius;
 
         let workspace = div()
             .id("workspace-scroll")
@@ -1288,13 +1478,19 @@ impl Render for QrBridgeApp {
                     .child(qr_stage),
             )
             .when_some(notice, |el, (msg, is_err)| {
+                let toast_id = ElementId::NamedInteger(
+                    SharedString::from("status-toast"),
+                    self.notice_anim_seq,
+                );
                 el.child(
                     div()
+                        .id(toast_id.clone())
+                        .cursor_pointer()
                         .w_full()
                         .max_w(metrics.max_content_width)
-                        .px(px((12.0 * metrics.scale).round()))
-                        .py(px((8.0 * metrics.scale).round()))
-                        .rounded(px(8.0))
+                        .px(px((14.0 * metrics.scale).round()))
+                        .py(px((9.0 * metrics.scale).round()))
+                        .rounded(r.button_px(metrics.scale))
                         .bg(if is_err {
                             palette.danger_soft()
                         } else {
@@ -1306,13 +1502,34 @@ impl Render for QrBridgeApp {
                         } else {
                             palette.success
                         })
+                        .shadow(palette.button_shadow())
+                        .hover(|s| s.opacity(0.90))
+                        .active(|s| s.opacity(0.75))
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.status_notice = None;
+                            cx.notify();
+                        }))
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .justify_between()
+                        .gap(px(8.0))
                         .text_size(metrics.text_xs)
                         .text_color(if is_err {
                             palette.danger
                         } else {
                             palette.success
                         })
-                        .child(msg),
+                        .child(msg)
+                        .child(div().font_weight(gpui::FontWeight::BOLD).child("×"))
+                        .with_animation(
+                            ElementId::NamedInteger(
+                                SharedString::from("toast-enter"),
+                                self.notice_anim_seq,
+                            ),
+                            Animation::new(Duration::from_millis(200)).with_easing(ease_in_out),
+                            |el, delta| el.opacity(delta).mt(px((1.0 - delta) * 8.0)),
+                        ),
                 )
             });
 
@@ -1330,52 +1547,12 @@ impl Render for QrBridgeApp {
     }
 }
 
-fn action_pill(
-    id: &'static str,
-    label: &str,
-    primary: bool,
-    palette: ThemePalette,
-    metrics: LayoutMetrics,
-    on_click: impl Fn(&gpui::ClickEvent, &mut Window, &mut gpui::App) + 'static,
-) -> AnyElement {
-    div()
-        .id(id)
-        .cursor_pointer()
-        .h(metrics.button_height)
-        .px(px((12.0 * metrics.scale).round()))
-        .rounded(px(8.0))
-        .border_1()
-        .border_color(if primary {
-            palette.accent
-        } else {
-            palette.border
-        })
-        .bg(if primary {
-            palette.accent
-        } else {
-            palette.surface_alt
-        })
-        .flex()
-        .items_center()
-        .justify_center()
-        .text_size(metrics.text_xs)
-        .font_weight(gpui::FontWeight::SEMIBOLD)
-        .text_color(if primary {
-            palette.accent_fg
-        } else {
-            palette.text
-        })
-        .hover(|s| if primary { s } else { s.bg(palette.hover) })
-        .on_click(on_click)
-        .child(label.to_string())
-        .into_any_element()
-}
-
 fn small_badge_btn(
     id: (&'static str, usize),
     label: &'static str,
     palette: ThemePalette,
     metrics: LayoutMetrics,
+    radius: ButtonRadius,
     on_click: impl Fn(&gpui::ClickEvent, &mut Window, &mut gpui::App) + 'static,
 ) -> AnyElement {
     div()
@@ -1383,13 +1560,19 @@ fn small_badge_btn(
         .cursor_pointer()
         .px(px((8.0 * metrics.scale).round()))
         .py(px((3.0 * metrics.scale).round()))
-        .rounded(px(5.0))
-        .bg(palette.surface)
+        .rounded(radius.button_px(metrics.scale))
+        .bg(palette.card)
         .border_1()
         .border_color(palette.border)
+        .shadow(palette.button_shadow())
         .text_size(metrics.text_xs)
+        .font_weight(gpui::FontWeight::MEDIUM)
         .text_color(palette.text)
-        .hover(|s| s.bg(palette.hover))
+        .hover(|s| {
+            s.bg(palette.secondary_hover)
+                .border_color(palette.border_hover)
+        })
+        .active(|s| s.opacity(0.80))
         .on_mouse_down(MouseButton::Left, |_, _, cx| {
             cx.stop_propagation();
         })
@@ -1403,12 +1586,13 @@ fn stat_chip(
     value: &str,
     palette: ThemePalette,
     metrics: LayoutMetrics,
+    radius: ButtonRadius,
 ) -> AnyElement {
     div()
         .px(px((10.0 * metrics.scale).round()))
         .py(px((6.0 * metrics.scale).round()))
-        .rounded(px(8.0))
-        .bg(palette.surface_alt)
+        .rounded(radius.button_px(metrics.scale))
+        .bg(palette.muted)
         .border_1()
         .border_color(palette.border)
         .flex()

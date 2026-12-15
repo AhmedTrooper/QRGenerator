@@ -1,7 +1,9 @@
+use std::time::Duration;
+
 use gpui::{
-    AnyElement, Bounds, Context, CursorStyle, Decorations, HitboxBehavior, MouseButton, Pixels,
-    Point, ResizeEdge, Size, Window, WindowControlArea, div, point, prelude::*, px, rgb,
-    transparent_black,
+    Animation, AnimationExt as _, AnyElement, Bounds, Context, CursorStyle, Decorations,
+    HitboxBehavior, MouseButton, Pixels, Point, ResizeEdge, Size, Window, WindowControlArea, div,
+    point, prelude::*, pulsating_between, px, rgb, transparent_black,
 };
 
 use crate::server::ServerStatus;
@@ -22,7 +24,7 @@ pub fn wrap_client_frame(
     match decorations {
         Decorations::Server => div()
             .size_full()
-            .bg(palette.bg)
+            .bg(palette.bg_gradient())
             .text_color(palette.text)
             .child(content)
             .into_any_element(),
@@ -55,6 +57,7 @@ pub fn wrap_client_frame(
                     .size_full()
                     .absolute(),
                 )
+                .on_mouse_move(|_e, window, _cx| window.refresh())
                 .on_mouse_down(MouseButton::Left, move |e, window, _cx| {
                     let win_size = window.window_bounds().get_bounds().size;
                     if let Some(edge) = detect_resize_edge(e.position, resize_border, win_size) {
@@ -67,7 +70,9 @@ pub fn wrap_client_frame(
                         .flex()
                         .flex_col()
                         .overflow_hidden()
-                        .bg(palette.bg)
+                        .cursor(CursorStyle::Arrow)
+                        .on_mouse_move(|_e, _, cx| cx.stop_propagation())
+                        .bg(palette.bg_gradient())
                         .text_color(palette.text)
                         .border_color(palette.border)
                         .when(!tiling.top, |d| d.border_t_1())
@@ -85,8 +90,8 @@ pub fn wrap_client_frame(
     }
 }
 
-/// Renders the custom frameless titlebar with brand badge, live Axum pill,
-/// Dark->White theme switcher, draggable region, and window controls.
+/// Renders the shadcn-inspired custom frameless titlebar with Oklab gradient,
+/// hand drag cursors, live pulsating Axum beacon, Dark->White swatches, and window controls.
 #[allow(clippy::too_many_arguments)]
 pub fn render_custom_titlebar<V: 'static>(
     window: &mut Window,
@@ -105,16 +110,41 @@ pub fn render_custom_titlebar<V: 'static>(
         ServerStatus::Error(_) => ("Axum Err".to_string(), false),
     };
 
-    let swatch_size = px((16.0 * metrics.scale).round().clamp(14.0, 28.0));
+    let swatch_size = px((15.0 * metrics.scale).round().clamp(13.0, 26.0));
     let btn_w = px((32.0 * metrics.scale).round());
     let btn_h = px((26.0 * metrics.scale).round());
+    let dot_sz = px((7.0 * metrics.scale).round());
+
+    let beacon_dot: AnyElement = if server_online {
+        div()
+            .id("titlebar-axum-dot-live")
+            .w(dot_sz)
+            .h(dot_sz)
+            .rounded_full()
+            .bg(palette.success)
+            .with_animation(
+                "titlebar-axum-pulse",
+                Animation::new(Duration::from_millis(1600))
+                    .repeat()
+                    .with_easing(pulsating_between(0.42, 1.0)),
+                |el, delta| el.opacity(delta),
+            )
+            .into_any_element()
+    } else {
+        div()
+            .w(dot_sz)
+            .h(dot_sz)
+            .rounded_full()
+            .bg(palette.text_muted)
+            .into_any_element()
+    };
 
     div()
         .id("custom-titlebar")
         .w_full()
         .h(metrics.titlebar_height)
         .px(px((12.0 * metrics.scale).round()))
-        .bg(palette.titlebar)
+        .bg(palette.titlebar_gradient())
         .border_b_1()
         .border_color(palette.border)
         .flex()
@@ -122,7 +152,9 @@ pub fn render_custom_titlebar<V: 'static>(
         .items_center()
         .justify_between()
         .gap(px((8.0 * metrics.scale).round()))
-        // Drag area covers the titlebar background; interactive buttons stop propagation.
+        // Web/desktop drag affordance on titlebar whitespace.
+        .cursor(CursorStyle::OpenHand)
+        .active(|s| s.cursor(CursorStyle::ClosedHand))
         .window_control_area(WindowControlArea::Drag)
         .on_mouse_down(MouseButton::Left, |e, window, _cx| {
             if e.click_count >= 2 {
@@ -134,7 +166,7 @@ pub fn render_custom_titlebar<V: 'static>(
         .on_mouse_down(MouseButton::Right, |e, window, _cx| {
             window.show_window_menu(e.position);
         })
-        // Left cluster: Brand emblem + Title + Responsive tier + Server pill
+        // Left cluster: Brand emblem + Title + Responsive tier + Pulsating Axum pill
         .child(
             div()
                 .flex()
@@ -152,10 +184,10 @@ pub fn render_custom_titlebar<V: 'static>(
                 .when(!metrics.compact_titlebar, |el| {
                     el.child(
                         div()
-                            .px(px(6.0))
-                            .py(px(2.0))
-                            .rounded(px(5.0))
-                            .bg(palette.surface_alt)
+                            .px(px((7.0 * metrics.scale).round()))
+                            .py(px((2.0 * metrics.scale).round()))
+                            .rounded_full()
+                            .bg(palette.muted)
                             .border_1()
                             .border_color(palette.border)
                             .text_size(metrics.text_xs)
@@ -167,9 +199,9 @@ pub fn render_custom_titlebar<V: 'static>(
                     div()
                         .id("titlebar-axum-pill")
                         .cursor_pointer()
-                        .px(px((8.0 * metrics.scale).round()))
-                        .py(px((3.0 * metrics.scale).round()))
-                        .rounded(px(999.0))
+                        .px(px((9.0 * metrics.scale).round()))
+                        .py(px((3.5 * metrics.scale).round()))
+                        .rounded_full()
                         .border_1()
                         .border_color(if server_online {
                             palette.success
@@ -179,33 +211,32 @@ pub fn render_custom_titlebar<V: 'static>(
                         .bg(if server_online {
                             palette.success_soft()
                         } else {
-                            palette.surface_alt.into()
+                            palette.muted.into()
                         })
                         .flex()
                         .flex_row()
                         .items_center()
-                        .gap(px(5.0))
+                        .gap(px(6.0))
+                        .hover(|s| {
+                            if server_online {
+                                s.opacity(0.88)
+                            } else {
+                                s.bg(palette.secondary_hover)
+                                    .border_color(palette.border_hover)
+                            }
+                        })
+                        .active(|s| s.opacity(0.75))
                         .on_mouse_down(MouseButton::Left, |_, _, cx| {
                             cx.stop_propagation();
                         })
                         .on_click(cx.listener(move |this, _, window, cx| {
                             on_toggle_server(this, window, cx);
                         }))
-                        .child(
-                            div()
-                                .w(px((7.0 * metrics.scale).round()))
-                                .h(px((7.0 * metrics.scale).round()))
-                                .rounded(px(999.0))
-                                .bg(if server_online {
-                                    palette.success
-                                } else {
-                                    palette.text_muted
-                                }),
-                        )
+                        .child(beacon_dot)
                         .child(
                             div()
                                 .text_size(metrics.text_xs)
-                                .font_weight(gpui::FontWeight::MEDIUM)
+                                .font_weight(gpui::FontWeight::SEMIBOLD)
                                 .text_color(if server_online {
                                     palette.success
                                 } else {
@@ -232,10 +263,11 @@ pub fn render_custom_titlebar<V: 'static>(
                         .gap(px((4.0 * metrics.scale).round()))
                         .px(px((6.0 * metrics.scale).round()))
                         .py(px((3.0 * metrics.scale).round()))
-                        .rounded(px(999.0))
-                        .bg(palette.surface)
+                        .rounded_full()
+                        .bg(palette.card)
                         .border_1()
                         .border_color(palette.border)
+                        .shadow(palette.button_shadow())
                         .children(
                             AppThemeId::all()
                                 .into_iter()
@@ -247,7 +279,7 @@ pub fn render_custom_titlebar<V: 'static>(
                                         .cursor_pointer()
                                         .w(swatch_size)
                                         .h(swatch_size)
-                                        .rounded(px(999.0))
+                                        .rounded_full()
                                         .bg(rgb(theme.bg_hex()))
                                         .border_2()
                                         .border_color(if is_active {
@@ -256,6 +288,7 @@ pub fn render_custom_titlebar<V: 'static>(
                                             palette.border
                                         })
                                         .hover(|s| s.border_color(palette.text))
+                                        .active(|s| s.opacity(0.75))
                                         .on_mouse_down(MouseButton::Left, |_, _, cx| {
                                             cx.stop_propagation();
                                         })
@@ -283,7 +316,8 @@ pub fn render_custom_titlebar<V: 'static>(
                                 .justify_center()
                                 .text_size(metrics.text_sm)
                                 .text_color(palette.text_muted)
-                                .hover(|s| s.bg(palette.hover).text_color(palette.text))
+                                .hover(|s| s.bg(palette.muted).text_color(palette.text))
+                                .active(|s| s.opacity(0.75))
                                 .on_mouse_down(MouseButton::Left, |_, _, cx| {
                                     cx.stop_propagation();
                                 })
@@ -304,7 +338,8 @@ pub fn render_custom_titlebar<V: 'static>(
                                 .justify_center()
                                 .text_size(metrics.text_sm)
                                 .text_color(palette.text_muted)
-                                .hover(|s| s.bg(palette.hover).text_color(palette.text))
+                                .hover(|s| s.bg(palette.muted).text_color(palette.text))
+                                .active(|s| s.opacity(0.75))
                                 .on_mouse_down(MouseButton::Left, |_, _, cx| {
                                     cx.stop_propagation();
                                 })
@@ -325,7 +360,8 @@ pub fn render_custom_titlebar<V: 'static>(
                                 .justify_center()
                                 .text_size(metrics.text_base)
                                 .text_color(palette.text_muted)
-                                .hover(|s| s.bg(palette.danger).text_color(rgb(0xFFFFFF)))
+                                .hover(|s| s.bg(palette.danger).text_color(palette.danger_fg))
+                                .active(|s| s.opacity(0.80))
                                 .on_mouse_down(MouseButton::Left, |_, _, cx| {
                                     cx.stop_propagation();
                                 })
@@ -346,10 +382,10 @@ fn render_brand_emblem(palette: ThemePalette, scale: f32) -> AnyElement {
     div()
         .w(box_sz)
         .h(box_sz)
-        .rounded(px(5.0))
-        .bg(palette.accent_soft())
+        .rounded(px(6.0))
+        .bg(palette.primary_gradient())
         .border_1()
-        .border_color(palette.accent)
+        .border_color(palette.border)
         .flex()
         .flex_col()
         .items_center()
@@ -361,14 +397,26 @@ fn render_brand_emblem(palette: ThemePalette, scale: f32) -> AnyElement {
                 .flex_row()
                 .gap(px((2.0 * scale).round()))
                 .child(div().w(cell).h(cell).rounded(px(1.5)).bg(palette.accent))
-                .child(div().w(cell).h(cell).rounded(px(1.5)).bg(palette.text)),
+                .child(
+                    div()
+                        .w(cell)
+                        .h(cell)
+                        .rounded(px(1.5))
+                        .bg(palette.primary_fg),
+                ),
         )
         .child(
             div()
                 .flex()
                 .flex_row()
                 .gap(px((2.0 * scale).round()))
-                .child(div().w(cell).h(cell).rounded(px(1.5)).bg(palette.text))
+                .child(
+                    div()
+                        .w(cell)
+                        .h(cell)
+                        .rounded(px(1.5))
+                        .bg(palette.primary_fg),
+                )
                 .child(div().w(cell).h(cell).rounded(px(1.5)).bg(palette.accent)),
         )
         .into_any_element()

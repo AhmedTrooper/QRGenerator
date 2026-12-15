@@ -44,12 +44,13 @@ QRGenerator/
         │   ├── mod.rs         # ShareState, ServerController (Tokio runtime thread)
         │   └── routes.rs      # Pure Axum streaming (/health, /f/{token}, /t/{token})
         └── ui/
-            ├── mod.rs         # QrBridgeApp root view & desktop controls
-            ├── titlebar.rs    # Custom frameless titlebar & client resize frame
-            ├── theme.rs       # 6-step Dark-to-White theme palette
+            ├── mod.rs         # QrBridgeApp view, tabs, motion animations & desktop controls
+            ├── components.rs  # shadcn/ui Button variants, Cards, Badges & web cursors
+            ├── titlebar.rs    # Custom frameless titlebar, hand drag & live beacon
+            ├── theme.rs       # 6 shadcn Zinc->Light Oklab gradient themes & ButtonRadius
             ├── responsive.rs  # Mobile -> Tablet -> PC -> 2K -> 4K -> 8K metrics
             ├── qr_canvas.rs   # Pixel-snapped GPU canvas QR renderer
-            └── text_input.rs  # Native GPUI focusable UTF-8 text input
+            └── text_input.rs  # Native GPUI focusable UTF-8 text input with focus ring
 ```
 
 ---
@@ -70,15 +71,16 @@ make smoke          # Run GPUI native frameless window 2-frame smoke test
 
 > **Policy:** Update this section before every commit that touches `desktop/src/`, `desktop/Cargo.toml`, or `Makefile`. The `.githooks/pre-commit` hook blocks commits when code changes are staged without `PROJECT.md`.
 
-**Last Updated:** 2026-12-16 03:20 +06:00  
-**Overall Progress:** 100% (All deliverables implemented, verified, and ready to commit)
+**Last Updated:** 2026-12-16 03:32 +06:00  
+**Overall Progress:** 100% (shadcn/ui Zinc themes, Oklab gradients, web cursors & GPU motion verified)
 
 | Area | Deliverable | Status | Progress | Verification Notes |
 | --- | --- | --- | --- | --- |
-| Repo Hygiene | Root `.gitignore` & remove nested `desktop/.git` | `[x]` Done | 100% | `.gitignore` verified; `desktop/.git` removed; `git status` clean of target artifacts |
+| Repo Hygiene | Root `.gitignore` & remove nested `desktop/.git` | `[x]` Done | 100% | `.gitignore` verified; `desktop/.git` removed; `git status` clean |
 | QR Engine | `desktop/src/qr.rs` (`QrMatrix`, `QrEcLevel`, SVG) | `[x]` Done | 100% | Unit tests passed (empty guard, L/M/Q/H, Unicode, crisp SVG export) |
 | LAN Discovery | `desktop/src/network.rs` (LAN IPv4, URL builders) | `[x]` Done | 100% | Unit tests passed (IP discovery, URL encoding, byte formatting) |
-| Axum Streamer | `desktop/src/server/` (`ShareState`, `ServerController`, RFC 9110 `Range`) | `[x]` Done | 100% | Axum integration tests + live `--headless` `curl` verified (`200`, `206`, `416`, `?download=1`, `/t/`, `404`) |
-| Native GPUI UI | `desktop/src/ui/` (Custom titlebar, 6 themes, Mobile-8K layout, QR canvas, TextInput) | `[x]` Done | 100% | Unit tests passed (6-theme luminance, 6-tier scaling, UTF-8 boundaries) + `make smoke` passed 2 frames |
-| Tooling & Rules | `Makefile`, `COMMIT_RULES.md`, `.githooks/`, `.pre-commit-config.yaml` | `[x]` Done | 100% | `core.hooksPath=.githooks`; `commit-msg` tested (rejects invalid, accepts Conventional Commits) |
-| End-to-End QA | `make check`, `make smoke`, live `--headless` verification | `[x]` Done | 100% | `fmt-check`, `clippy -D warnings` (0 warnings), `cargo test` (14/14 passed), `tracker-check` passed |
+| Axum Streamer | `desktop/src/server/` (`ShareState`, `ServerController`, RFC 9110 `Range`) | `[x]` Done | 100% | Integration tests + live `--headless` `curl` verified (`200`, `206`, `416`, `?download=1`, `/t/`, `404`) |
+| Native GPUI UI | `desktop/src/ui/` (Custom titlebar, 6 themes, Mobile-8K layout, QR canvas, TextInput) | `[x]` Done | 100% | Unit tests + `make smoke` 2-frame render verified |
+| shadcn/ui & Motion | `components.rs`, Oklab gradients, `ButtonRadius`, web cursors, GPU animations | `[x]` Done | 100% | Verified with `make check` + `make smoke` (Zinc Dark -> Zinc Light, `PointingHand`/`OpenHand`/`ClosedHand`/`IBeam`/`OperationNotAllowed`) |
+| Tooling & Rules | `Makefile`, `COMMIT_RULES.md`, `.githooks/`, `.pre-commit-config.yaml` | `[x]` Done | 100% | `core.hooksPath=.githooks`; `pre-commit` & `commit-msg` verified on commits |
+| End-to-End QA | `make check`, `make smoke`, live `--headless` verification | `[x]` Done | 100% | `fmt-check`, `clippy -D warnings` (0 warnings), `cargo test` (15/15 passed), `tracker-check` passed |

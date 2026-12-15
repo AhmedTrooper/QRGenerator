@@ -1,0 +1,171 @@
+use gpui::{
+    AnyElement, CursorStyle, Div, ElementId, MouseButton, Stateful, Window, div, prelude::*, px,
+};
+
+use crate::ui::responsive::LayoutMetrics;
+use crate::ui::theme::{ButtonRadius, ThemePalette};
+
+/// Visual variant following shadcn/ui button conventions.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ButtonVariant {
+    Primary,
+    Secondary,
+    Outline,
+    Ghost,
+    Destructive,
+}
+
+/// Compactness tier for buttons.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ButtonSize {
+    Sm,
+    Default,
+}
+
+/// Renders a shadcn/ui-styled interactive button with proper web-like cursor,
+/// disabled state (`not-allowed`), hover elevation, active press feedback, and shadow.
+#[allow(clippy::too_many_arguments)]
+pub fn shadcn_button(
+    id: impl Into<ElementId>,
+    label: impl Into<String>,
+    variant: ButtonVariant,
+    size: ButtonSize,
+    radius: ButtonRadius,
+    disabled: bool,
+    palette: ThemePalette,
+    metrics: LayoutMetrics,
+    on_click: impl Fn(&gpui::ClickEvent, &mut Window, &mut gpui::App) + 'static,
+) -> Stateful<Div> {
+    let height = match size {
+        ButtonSize::Sm => px((28.0 * metrics.scale).round()),
+        ButtonSize::Default => metrics.button_height,
+    };
+    let pad_x = match size {
+        ButtonSize::Sm => px((10.0 * metrics.scale).round()),
+        ButtonSize::Default => px((14.0 * metrics.scale).round()),
+    };
+    let text_size = match size {
+        ButtonSize::Sm => metrics.text_xs,
+        ButtonSize::Default => metrics.text_sm,
+    };
+    let corner = radius.button_px(metrics.scale);
+
+    let mut el = div()
+        .id(id)
+        .h(height)
+        .px(pad_x)
+        .rounded(corner)
+        .flex()
+        .flex_row()
+        .items_center()
+        .justify_center()
+        .gap(px((6.0 * metrics.scale).round()))
+        .text_size(text_size)
+        .font_weight(gpui::FontWeight::MEDIUM)
+        .child(label.into());
+
+    el = match variant {
+        ButtonVariant::Primary => el
+            .bg(palette.primary_gradient())
+            .text_color(palette.primary_fg)
+            .border_1()
+            .border_color(palette.primary)
+            .shadow(palette.button_shadow()),
+        ButtonVariant::Secondary => el
+            .bg(palette.secondary)
+            .text_color(palette.secondary_fg)
+            .border_1()
+            .border_color(palette.border)
+            .shadow(palette.button_shadow()),
+        ButtonVariant::Outline => el
+            .bg(palette.card)
+            .text_color(palette.text)
+            .border_1()
+            .border_color(palette.border)
+            .shadow(palette.button_shadow()),
+        ButtonVariant::Ghost => el
+            .bg(gpui::transparent_black())
+            .text_color(palette.text_muted),
+        ButtonVariant::Destructive => el
+            .bg(palette.danger)
+            .text_color(palette.danger_fg)
+            .border_1()
+            .border_color(palette.danger)
+            .shadow(palette.button_shadow()),
+    };
+
+    if disabled {
+        return el
+            .cursor(CursorStyle::OperationNotAllowed)
+            .opacity(0.45)
+            .on_mouse_down(MouseButton::Left, |_, _, cx| {
+                cx.stop_propagation();
+            });
+    }
+
+    el = el
+        .cursor_pointer()
+        .on_mouse_down(MouseButton::Left, |_, _, cx| {
+            cx.stop_propagation();
+        })
+        .on_click(on_click)
+        .active(|s| s.opacity(0.84));
+
+    match variant {
+        ButtonVariant::Primary => el.hover(|s| s.bg(palette.primary_hover)),
+        ButtonVariant::Secondary => el.hover(|s| {
+            s.bg(palette.secondary_hover)
+                .border_color(palette.border_hover)
+        }),
+        ButtonVariant::Outline => {
+            el.hover(|s| s.bg(palette.muted).border_color(palette.border_hover))
+        }
+        ButtonVariant::Ghost => el.hover(|s| s.bg(palette.muted).text_color(palette.text)),
+        ButtonVariant::Destructive => el.hover(|s| s.opacity(0.90)),
+    }
+}
+
+/// Elevated shadcn/ui Card container with crisp border and drop shadow.
+pub fn shadcn_card(palette: ThemePalette, metrics: LayoutMetrics, radius: ButtonRadius) -> Div {
+    div()
+        .w_full()
+        .p(metrics.card_pad)
+        .rounded(radius.card_px(metrics.scale))
+        .bg(palette.card_elevated)
+        .border_1()
+        .border_color(palette.border)
+        .shadow(palette.card_shadow())
+}
+
+/// Compact pill badge following shadcn/ui `<Badge variant="secondary|accent|success">` style.
+pub fn shadcn_badge(
+    label: impl Into<String>,
+    palette: ThemePalette,
+    metrics: LayoutMetrics,
+    accented: bool,
+) -> AnyElement {
+    div()
+        .px(px((9.0 * metrics.scale).round()))
+        .py(px((3.5 * metrics.scale).round()))
+        .rounded_full()
+        .border_1()
+        .border_color(if accented {
+            palette.accent
+        } else {
+            palette.border
+        })
+        .bg(if accented {
+            palette.accent_soft()
+        } else {
+            palette.muted.into()
+        })
+        .text_size(metrics.text_xs)
+        .font_weight(gpui::FontWeight::SEMIBOLD)
+        .text_color(if accented {
+            palette.accent
+        } else {
+            palette.text_muted
+        })
+        .child(label.into())
+        .into_any_element()
+}

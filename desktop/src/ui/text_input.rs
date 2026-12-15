@@ -264,11 +264,11 @@ impl Render for TextInput {
         let p = self.palette;
         let m = self.metrics;
 
-        let border_color = if is_focused { p.accent } else { p.border };
+        let border_color = if is_focused { p.ring } else { p.border };
         let bg_color = if self.all_selected && is_focused {
             p.accent_soft()
         } else {
-            p.surface_alt.into()
+            p.muted.into()
         };
 
         let display_content = if self.value.is_empty() {
@@ -313,10 +313,18 @@ impl Render for TextInput {
             .overflow_y_scroll()
             .px(px((12.0 * m.scale).round()))
             .py(px((10.0 * m.scale).round()))
-            .rounded(px(8.0))
+            .rounded(px((8.0 * m.scale).round()))
             .border_1()
             .border_color(border_color)
             .bg(bg_color)
+            .when(is_focused, |d| d.shadow(p.focus_ring_shadow()))
+            .hover(|s| {
+                if is_focused {
+                    s
+                } else {
+                    s.border_color(p.border_hover)
+                }
+            })
             .text_size(m.text_base)
             .text_color(text_color)
             .child(display_content)
