@@ -3,15 +3,16 @@ use std::pin::Pin;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::task::{Context, Poll};
+use std::time::UNIX_EPOCH;
 
 use axum::Json;
 use axum::Router;
 use axum::body::Body;
 use axum::extract::{ConnectInfo, Path, Query, State};
-use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
+use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
-use percent_encoding::{NON_ALPHANUMERIC, utf8_percent_encode};
+use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, utf8_percent_encode};
 use serde::{Deserialize, Serialize};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncSeekExt, ReadBuf, SeekFrom};
 use tokio_util::io::ReaderStream;
@@ -20,6 +21,13 @@ use crate::network;
 use crate::server::ShareState;
 
 const STREAM_CHUNK_BYTES: usize = 64 * 1024;
+
+/// RFC 5987 attr-char set keeping `.` `-` `_` `~` literal so file extensions stay intact.
+const RFC5987_ATTR_ENCODE_SET: &AsciiSet = &NON_ALPHANUMERIC
+    .remove(b'-')
+    .remove(b'.')
+    .remove(b'_')
+    .remove(b'~');
 
 #[derive(Debug, Deserialize, Default)]
 pub struct FileQuery {
@@ -37,6 +45,7 @@ pub struct HealthResponse {
 }
 
 /// Builds the pure Axum HTTP file-streaming and plain-text router (zero web UI).
+/// Axum's `get(...)` automatically routes both `GET` and `HEAD`.
 pub fn build_router(state: Arc<ShareState>) -> Router {
     Router::new()
         .route("/health", get(health_handler))
@@ -59,6 +68,7 @@ async fn health_handler(State(state): State<Arc<ShareState>>) -> Json<HealthResp
 }
 
 async fn plain_text_handler(
+    method: Method,
     State(state): State<Arc<ShareState>>,
     ConnectInfo(peer): ConnectInfo<SocketAddr>,
     Path(token): Path<String>,
@@ -67,6 +77,20 @@ async fn plain_text_handler(
         return (StatusCode::NOT_FOUND, "Text token not found").into_response();
     };
 
+    let mut headers = HeaderMap::new();
+    headers.insert(
+        header::CONTENT_TYPE,
+        HeaderValue::from_static("text/plain; charset=utf-8"),
+    );
+    headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    if let Ok(len) = HeaderValue::from_str(&entry.content.len().to_string()) {
+        headers.insert(header::CONTENT_LENGTH, len);
+    }
+
+    if method == Method::HEAD {
+        return (StatusCode::OK, headers, Body::empty()).into_response();
+    }
+
     entry.reads.fetch_add(1, Ordering::Relaxed);
     state.record_event(
         "TEXT READ",
@@ -74,36 +98,33 @@ async fn plain_text_handler(
         format!("{} chars", entry.content.chars().count()),
     );
 
-    let mut headers = HeaderMap::new();
-    headers.insert(
-        header::CONTENT_TYPE,
-        HeaderValue::from_static("text/plain; charset=utf-8"),
-    );
-    headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
     (StatusCode::OK, headers, entry.content).into_response()
 }
 
 async fn stream_file_token(
+    method: Method,
     State(state): State<Arc<ShareState>>,
     ConnectInfo(peer): ConnectInfo<SocketAddr>,
     Path(token): Path<String>,
     Query(query): Query<FileQuery>,
     headers: HeaderMap,
 ) -> Response {
-    stream_file_inner(state, Some(peer), token, query, headers).await
+    stream_file_inner(method, state, Some(peer), token, query, headers).await
 }
 
 async fn stream_file_named(
+    method: Method,
     State(state): State<Arc<ShareState>>,
     ConnectInfo(peer): ConnectInfo<SocketAddr>,
     Path((token, _filename)): Path<(String, String)>,
     Query(query): Query<FileQuery>,
     headers: HeaderMap,
 ) -> Response {
-    stream_file_inner(state, Some(peer), token, query, headers).await
+    stream_file_inner(method, state, Some(peer), token, query, headers).await
 }
 
 async fn stream_file_inner(
+    method: Method,
     state: Arc<ShareState>,
     peer: Option<SocketAddr>,
     token: String,
@@ -124,6 +145,7 @@ async fn stream_file_inner(
         Err(_) => return (StatusCode::INTERNAL_SERVER_ERROR, "Metadata error").into_response(),
     };
     let file_size = metadata.len();
+    let etag = compute_etag(file_size, &metadata);
 
     let force_download = query.download == Some(1) || entry.force_download;
     let disposition = build_content_disposition(&entry.file_name, force_download);
@@ -131,8 +153,18 @@ async fn stream_file_inner(
     let content_type = HeaderValue::from_str(&entry.mime_type)
         .unwrap_or_else(|_| HeaderValue::from_static("application/octet-stream"));
 
-    // Parse optional RFC 9110 Range header (`bytes=...`).
-    let range_header = req_headers.get(header::RANGE).and_then(|v| v.to_str().ok());
+    // Respect RFC 9110 `If-Range`: only serve `206` if `If-Range` matches our strong/weak ETag.
+    let if_range_matches = req_headers
+        .get(header::IF_RANGE)
+        .and_then(|v| v.to_str().ok())
+        .map(str::trim)
+        .is_none_or(|val| val == etag || val.strip_prefix("W/") == Some(etag.as_str()));
+
+    let range_header = if if_range_matches {
+        req_headers.get(header::RANGE).and_then(|v| v.to_str().ok())
+    } else {
+        None
+    };
 
     let (status, start, length) = match range_header {
         Some(raw) => match parse_byte_range(raw, file_size) {
@@ -154,6 +186,37 @@ async fn stream_file_inner(
         None => (StatusCode::OK, 0, file_size),
     };
 
+    let mut resp_headers = HeaderMap::new();
+    resp_headers.insert(header::CONTENT_TYPE, content_type);
+    resp_headers.insert(header::ACCEPT_RANGES, HeaderValue::from_static("bytes"));
+    resp_headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    if let Ok(val) = HeaderValue::from_str(&etag) {
+        resp_headers.insert(header::ETAG, val);
+    }
+    if force_download {
+        resp_headers.insert(
+            header::X_CONTENT_TYPE_OPTIONS,
+            HeaderValue::from_static("nosniff"),
+        );
+    }
+    if let Ok(val) = HeaderValue::from_str(&disposition) {
+        resp_headers.insert(header::CONTENT_DISPOSITION, val);
+    }
+    if let Ok(val) = HeaderValue::from_str(&length.to_string()) {
+        resp_headers.insert(header::CONTENT_LENGTH, val);
+    }
+    if status == StatusCode::PARTIAL_CONTENT {
+        let end = start + length - 1;
+        if let Ok(val) = HeaderValue::from_str(&format!("bytes {start}-{end}/{file_size}")) {
+            resp_headers.insert(header::CONTENT_RANGE, val);
+        }
+    }
+
+    // Mobile browsers & DownloadManager probe with `HEAD` before starting `GET`; don't count as fetch.
+    if method == Method::HEAD {
+        return (status, resp_headers, Body::empty()).into_response();
+    }
+
     if start > 0 && file.seek(SeekFrom::Start(start)).await.is_err() {
         return (StatusCode::INTERNAL_SERVER_ERROR, "Failed to seek file").into_response();
     }
@@ -170,23 +233,6 @@ async fn stream_file_inner(
         );
     }
 
-    let mut resp_headers = HeaderMap::new();
-    resp_headers.insert(header::CONTENT_TYPE, content_type);
-    resp_headers.insert(header::ACCEPT_RANGES, HeaderValue::from_static("bytes"));
-    resp_headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
-    if let Ok(val) = HeaderValue::from_str(&disposition) {
-        resp_headers.insert(header::CONTENT_DISPOSITION, val);
-    }
-    if let Ok(val) = HeaderValue::from_str(&length.to_string()) {
-        resp_headers.insert(header::CONTENT_LENGTH, val);
-    }
-    if status == StatusCode::PARTIAL_CONTENT {
-        let end = start + length - 1;
-        if let Ok(val) = HeaderValue::from_str(&format!("bytes {start}-{end}/{file_size}")) {
-            resp_headers.insert(header::CONTENT_RANGE, val);
-        }
-    }
-
     if length == 0 {
         return (status, resp_headers, Body::empty()).into_response();
     }
@@ -199,6 +245,16 @@ async fn stream_file_inner(
     let reader_stream = ReaderStream::with_capacity(limited_reader, STREAM_CHUNK_BYTES);
 
     (status, resp_headers, Body::from_stream(reader_stream)).into_response()
+}
+
+fn compute_etag(file_size: u64, metadata: &std::fs::Metadata) -> String {
+    let mtime_secs = metadata
+        .modified()
+        .ok()
+        .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    format!("\"{file_size}-{mtime_secs}\"")
 }
 
 /// Parses a single HTTP `Range: bytes=...` header value against `total_len`.
@@ -261,7 +317,7 @@ fn build_content_disposition(file_name: &str, force_download: bool) -> String {
             _ => '_',
         })
         .collect();
-    let utf8_encoded = utf8_percent_encode(file_name, NON_ALPHANUMERIC).to_string();
+    let utf8_encoded = utf8_percent_encode(file_name, RFC5987_ATTR_ENCODE_SET).to_string();
     format!("{kind}; filename=\"{ascii_fallback}\"; filename*=UTF-8''{utf8_encoded}")
 }
 
@@ -325,15 +381,20 @@ mod tests {
         assert_eq!(parse_byte_range("bytes=0-0", 0), Err(()));
     }
 
-    async fn http_get(port: u16, path_and_query: &str, range: Option<&str>) -> (String, Vec<u8>) {
+    async fn http_request(
+        port: u16,
+        method: &str,
+        path_and_query: &str,
+        extra_headers: &[(&str, &str)],
+    ) -> (String, Vec<u8>) {
         let mut stream = tokio::net::TcpStream::connect(("127.0.0.1", port))
             .await
             .expect("connect");
         let mut req = format!(
-            "GET {path_and_query} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\n"
+            "{method} {path_and_query} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\n"
         );
-        if let Some(r) = range {
-            req.push_str(&format!("Range: {r}\r\n"));
+        for (k, v) in extra_headers {
+            req.push_str(&format!("{k}: {v}\r\n"));
         }
         req.push_str("\r\n");
         stream.write_all(req.as_bytes()).await.expect("write");
@@ -349,16 +410,26 @@ mod tests {
         (head, body)
     }
 
+    fn extract_header(head: &str, name: &str) -> Option<String> {
+        let target = format!("{}:", name.to_ascii_lowercase());
+        for line in head.lines().skip(1) {
+            if let Some((k, v)) = line.split_once(':')
+                && format!("{}:", k.trim().to_ascii_lowercase()) == target
+            {
+                return Some(v.trim().to_string());
+            }
+        }
+        None
+    }
+
     #[test]
-    fn streams_files_ranges_and_plain_text_over_axum() {
-        let temp_path = std::env::temp_dir().join(format!(
-            "qrgenerator_stream_test_{}.txt",
-            std::process::id()
-        ));
+    fn streams_files_head_etag_if_range_and_plain_text_over_axum() {
+        let temp_path =
+            std::env::temp_dir().join(format!("qrgenerator বাংলা [test] {}.txt", std::process::id()));
         std::fs::write(&temp_path, b"0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ").expect("write temp");
 
         let state = Arc::new(ShareState::new());
-        let file_snap = state.add_file(temp_path.clone(), false).expect("add file");
+        let file_snap = state.add_file(temp_path.clone(), true).expect("add file");
         let text_token = state.upsert_active_text("https://gpui.rs/docs/".to_string());
 
         let controller = ServerController::new(Arc::clone(&state));
@@ -374,51 +445,91 @@ mod tests {
             .unwrap();
 
         rt.block_on(async {
-            let (head, body) = http_get(port, "/health", None).await;
+            // 1. HEAD request returns full metadata & empty body without counting a download.
+            let (head, body) = http_request(
+                port,
+                "HEAD",
+                &format!("/f/{}/sample.txt", file_snap.token),
+                &[],
+            )
+            .await;
+            assert!(head.starts_with("HTTP/1.1 200 OK"));
+            assert!(body.is_empty());
+            assert_eq!(
+                extract_header(&head, "content-length").as_deref(),
+                Some("36")
+            );
+            assert_eq!(
+                extract_header(&head, "x-content-type-options").as_deref(),
+                Some("nosniff")
+            );
+            let cd = extract_header(&head, "content-disposition").expect("content-disposition");
+            assert!(cd.starts_with("attachment;"));
+            assert!(cd.contains(".txt"), "extension should stay literal: {cd}");
+            let etag = extract_header(&head, "etag").expect("etag header");
+            assert_eq!(state.stats().total_downloads, 0);
+
+            // 2. Full GET returns exact file bytes and increments downloads once.
+            let (head, body) =
+                http_request(port, "GET", &format!("/f/{}", file_snap.token), &[]).await;
+            assert!(head.starts_with("HTTP/1.1 200 OK"));
+            assert!(head.to_ascii_lowercase().contains("accept-ranges: bytes"));
+            assert_eq!(body, b"0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ");
+            assert_eq!(state.stats().total_downloads, 1);
+
+            // 3. Range + matching If-Range returns 206 Partial Content.
+            let (head, body) = http_request(
+                port,
+                "GET",
+                &format!("/f/{}/sample.txt", file_snap.token),
+                &[("Range", "bytes=10-15"), ("If-Range", &etag)],
+            )
+            .await;
+            assert!(head.starts_with("HTTP/1.1 206 Partial Content"));
+            assert_eq!(
+                extract_header(&head, "content-range").as_deref(),
+                Some("bytes 10-15/36")
+            );
+            assert_eq!(body, b"ABCDEF");
+
+            // 4. Range + mismatched If-Range falls back to 200 OK with full file.
+            let (head, body) = http_request(
+                port,
+                "GET",
+                &format!("/f/{}/sample.txt", file_snap.token),
+                &[("Range", "bytes=10-15"), ("If-Range", "\"stale-etag\"")],
+            )
+            .await;
+            assert!(head.starts_with("HTTP/1.1 200 OK"));
+            assert_eq!(body, b"0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ");
+
+            // 5. Out-of-bounds range returns 416.
+            let (head, _) = http_request(
+                port,
+                "GET",
+                &format!("/f/{}", file_snap.token),
+                &[("Range", "bytes=999-1000")],
+            )
+            .await;
+            assert!(head.starts_with("HTTP/1.1 416"));
+
+            // 6. Plain-text endpoint handles HEAD and GET cleanly.
+            let (head, body) = http_request(port, "HEAD", &format!("/t/{text_token}"), &[]).await;
+            assert!(head.starts_with("HTTP/1.1 200 OK"));
+            assert!(body.is_empty());
+
+            let (head, body) = http_request(port, "GET", &format!("/t/{text_token}"), &[]).await;
+            assert!(head.starts_with("HTTP/1.1 200 OK"));
+            assert_eq!(body, b"https://gpui.rs/docs/");
+
+            // 7. Health endpoint and 404 check.
+            let (head, body) = http_request(port, "GET", "/health", &[]).await;
             assert!(head.starts_with("HTTP/1.1 200 OK"));
             let health: HealthResponse = serde_json::from_slice(&body).expect("health json");
             assert_eq!(health.status, "ok");
             assert_eq!(health.shared_files, 1);
 
-            let (head, body) = http_get(port, &format!("/f/{}", file_snap.token), None).await;
-            assert!(head.starts_with("HTTP/1.1 200 OK"));
-            assert!(head.to_ascii_lowercase().contains("accept-ranges: bytes"));
-            assert_eq!(body, b"0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ");
-
-            let (head, body) = http_get(
-                port,
-                &format!("/f/{}/sample.txt", file_snap.token),
-                Some("bytes=10-15"),
-            )
-            .await;
-            assert!(head.starts_with("HTTP/1.1 206 Partial Content"));
-            assert!(
-                head.to_ascii_lowercase()
-                    .contains("content-range: bytes 10-15/36")
-            );
-            assert_eq!(body, b"ABCDEF");
-
-            let (head, _) = http_get(
-                port,
-                &format!("/f/{}", file_snap.token),
-                Some("bytes=999-1000"),
-            )
-            .await;
-            assert!(head.starts_with("HTTP/1.1 416"));
-
-            let (head, _) =
-                http_get(port, &format!("/f/{}?download=1", file_snap.token), None).await;
-            assert!(head.starts_with("HTTP/1.1 200 OK"));
-            assert!(
-                head.to_ascii_lowercase()
-                    .contains("content-disposition: attachment")
-            );
-
-            let (head, body) = http_get(port, &format!("/t/{text_token}"), None).await;
-            assert!(head.starts_with("HTTP/1.1 200 OK"));
-            assert_eq!(body, b"https://gpui.rs/docs/");
-
-            let (head, _) = http_get(port, "/f/nonexistent_token", None).await;
+            let (head, _) = http_request(port, "GET", "/f/nonexistent_token", &[]).await;
             assert!(head.starts_with("HTTP/1.1 404"));
         });
 

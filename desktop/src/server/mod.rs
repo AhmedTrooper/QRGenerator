@@ -96,6 +96,52 @@ impl ShareState {
         Self::default()
     }
 
+    /// Registers either a regular file or up to 32 immediate non-hidden regular files in a folder.
+    pub fn add_path(
+        &self,
+        path: PathBuf,
+        force_download: bool,
+    ) -> anyhow::Result<Vec<SharedFileSnapshot>> {
+        let canonical = std::fs::canonicalize(&path)
+            .with_context(|| format!("Cannot access {}", path.display()))?;
+        let meta = std::fs::metadata(&canonical)
+            .with_context(|| format!("Cannot read metadata for {}", canonical.display()))?;
+
+        if meta.is_file() {
+            return Ok(vec![self.add_file(canonical, force_download)?]);
+        }
+
+        if meta.is_dir() {
+            let mut entries: Vec<PathBuf> = std::fs::read_dir(&canonical)
+                .with_context(|| format!("Cannot read folder {}", canonical.display()))?
+                .filter_map(|res| res.ok())
+                .map(|entry| entry.path())
+                .filter(|p| {
+                    let is_hidden = p
+                        .file_name()
+                        .and_then(|n| n.to_str())
+                        .is_some_and(|n| n.starts_with('.'));
+                    !is_hidden && p.is_file()
+                })
+                .collect();
+
+            entries.sort();
+            entries.truncate(32);
+
+            if entries.is_empty() {
+                bail!("Folder {} contains no regular files", canonical.display());
+            }
+
+            let mut added = Vec::with_capacity(entries.len());
+            for child in entries {
+                added.push(self.add_file(child, force_download)?);
+            }
+            return Ok(added);
+        }
+
+        bail!("{} is not a regular file or folder", canonical.display());
+    }
+
     /// Registers a regular local file for HTTP range streaming.
     pub fn add_file(
         &self,

@@ -100,7 +100,7 @@ impl QrBridgeApp {
             cached_qr: None,
             qr_error: None,
             selected_file_token: None,
-            default_force_download: false,
+            default_force_download: true,
             preferred_port,
             lan_ips,
             lan_ip_index: 0,
@@ -306,10 +306,12 @@ impl QrBridgeApp {
         let mut last_error = None;
 
         for path in paths {
-            match self.share_state.add_file(path, self.default_force_download) {
-                Ok(snap) => {
-                    self.selected_file_token = Some(snap.token);
-                    added_count += 1;
+            match self.share_state.add_path(path, self.default_force_download) {
+                Ok(snaps) => {
+                    if let Some(last) = snaps.last() {
+                        self.selected_file_token = Some(last.token.clone());
+                    }
+                    added_count += snaps.len();
                 }
                 Err(err) => {
                     last_error = Some(err.to_string());
@@ -336,20 +338,47 @@ impl QrBridgeApp {
         }
     }
 
+    fn paste_file_paths_from_clipboard(&mut self, cx: &mut Context<Self>) {
+        let Some(raw) = cx.read_from_clipboard().and_then(|c| c.text()) else {
+            self.set_notice("Clipboard has no file path or file:// URI", true, cx);
+            return;
+        };
+        let paths = network::parse_clipboard_paths(&raw);
+        if paths.is_empty() {
+            self.set_notice(
+                "No existing file or folder found in clipboard text",
+                true,
+                cx,
+            );
+            return;
+        }
+        self.add_paths(paths, cx);
+    }
+
     fn open_file_picker(&mut self, cx: &mut Context<Self>) {
         let rx = cx.prompt_for_paths(PathPromptOptions {
             files: true,
             directories: false,
             multiple: true,
-            prompt: Some(SharedString::from("Select files to stream via Axum")),
+            prompt: Some(SharedString::from("Share")),
         });
 
-        cx.spawn(async move |this, cx| {
-            if let Ok(Ok(Some(paths))) = rx.await {
+        cx.spawn(async move |this, cx| match rx.await {
+            Ok(Ok(Some(paths))) => {
                 let _ = this.update(cx, |app, cx| {
                     app.add_paths(paths, cx);
                 });
             }
+            Ok(Err(err)) => {
+                let _ = this.update(cx, |app, cx| {
+                    app.set_notice(
+                        format!("File picker error: {err} (try Drag & Drop or Paste Path)"),
+                        true,
+                        cx,
+                    );
+                });
+            }
+            Ok(Ok(None)) | Err(_) => {}
         })
         .detach();
     }
@@ -860,7 +889,17 @@ impl QrBridgeApp {
                                             } else {
                                                 "Server stopped — click Start Server".to_string()
                                             }),
-                                    ),
+                                    )
+                                    .when(server_running && active_ip != "127.0.0.1", |el| {
+                                        el.child(
+                                            div()
+                                                .text_size(metrics.text_xs)
+                                                .text_color(p.text_muted)
+                                                .child(format!(
+                                                    "Phone must be on the same Wi-Fi/LAN • allow TCP port {port} if a firewall (e.g. ufw) is active"
+                                                )),
+                                        )
+                                    }),
                             )
                             .child(
                                 div()
@@ -928,7 +967,20 @@ impl QrBridgeApp {
                                 metrics,
                                 r,
                             )),
-                    ),
+                    )
+                    .when(active_ip == "127.0.0.1", |el| {
+                        el.child(
+                            div()
+                                .p(px((10.0 * metrics.scale).round()))
+                                .rounded(r.button_px(metrics.scale))
+                                .bg(p.muted)
+                                .border_1()
+                                .border_color(p.warning)
+                                .text_size(metrics.text_xs)
+                                .text_color(p.warning)
+                                .child("127.0.0.1 is reachable on this PC only. Connect to Wi-Fi/LAN or click 'IP: ...' so your phone can reach the server."),
+                        )
+                    }),
             )
             // File Drop + Picker + Shared Files List
             .child(
@@ -976,6 +1028,19 @@ impl QrBridgeApp {
                                         }),
                                     ))
                                     .child(shadcn_button(
+                                        "btn-paste-paths",
+                                        "Paste Path",
+                                        ButtonVariant::Secondary,
+                                        ButtonSize::Sm,
+                                        r,
+                                        false,
+                                        p,
+                                        metrics,
+                                        cx.listener(|this, _, _, cx| {
+                                            this.paste_file_paths_from_clipboard(cx);
+                                        }),
+                                    ))
+                                    .child(shadcn_button(
                                         "btn-add-files",
                                         "+ Add Files",
                                         ButtonVariant::Primary,
@@ -988,7 +1053,7 @@ impl QrBridgeApp {
                                     )),
                             ),
                     )
-                    // Drag & drop target with pointer + active press feel
+                    // Drag & drop target with pointer + active press feel (drop handled window-wide)
                     .child(
                         div()
                             .id("file-drop-zone")
@@ -1013,11 +1078,8 @@ impl QrBridgeApp {
                             })
                             .active(|s| s.opacity(0.84))
                             .on_click(cx.listener(|this, _, _, cx| this.open_file_picker(cx)))
-                            .on_drop(cx.listener(|this, paths: &ExternalPaths, _, cx| {
-                                this.add_paths(paths.paths().to_vec(), cx);
-                            }))
                             .child(
-                                "Drop files here or click to pick files for HTTP range streaming",
+                                "Drop files or folders anywhere in this window, paste paths, or click to pick files",
                             ),
                     )
                     .child(self.render_files_list(&files, &active_ip, port, metrics, cx)),
@@ -1541,6 +1603,9 @@ impl Render for QrBridgeApp {
             .id("qr-bridge-root")
             .track_focus(&self.focus_handle)
             .on_key_down(cx.listener(Self::handle_root_key_down))
+            .on_drop(cx.listener(|this, paths: &ExternalPaths, _, cx| {
+                this.add_paths(paths.paths().to_vec(), cx);
+            }))
             .size_full()
             .flex()
             .flex_col()
