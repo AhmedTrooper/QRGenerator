@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=QRGenerator
+Comment=Native GPUI QR code generator and Axum LAN file streamer
+Exec=qrgenerator
+Icon=com.ahmedtrooper.qrgenerator
+Terminal=false
+Categories=Utility;Network;FileTransfer;
+StartupNotify=true
+StartupWMClass=com.ahmedtrooper.qrgenerator
+Keywords=qr;qrcode;share;axum;stream;lan;

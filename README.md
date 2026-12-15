@@ -4,11 +4,23 @@ A fast, native **GPUI 0.3.0** desktop app with an embedded **Axum 0.8 + Tokio** 
 
 ## Highlights
 
-- **Native GPUI Desktop UI**: GPU-accelerated frameless window with custom draggable titlebar, edge resize, file picker, and drag-and-drop file sharing.
+- **Native GPUI Desktop UI**: GPU-accelerated frameless window styled with shadcn/ui Zinc aesthetics, Oklab gradients, customizable button border radii, web-style mouse cursors, and native GPU motion animations.
 - **Link & Text QR**: Instant QR generation (`Direct QR` or `Axum /t/{token}` plain-text stream), clipboard paste/copy, `L/M/Q/H` error correction, and crisp SVG export.
 - **Axum + Tokio Streaming**: Zero-buffer async streaming over LAN (`GET /f/{token}/{filename}`) with full **RFC 9110 `Range`** seeking (`206 Partial Content`), inline playback or attachment download, and live transfer telemetry inside the desktop app.
-- **6 Dark-to-White Themes**: `Obsidian`, `Midnight`, `Graphite`, `Mist`, `Sand`, and `Pure White` (`Ctrl+T` or titlebar swatches).
+- **6 Dark-to-White Themes**: `Zinc Dark`, `Slate Dark`, `Neutral`, `Slate Mist`, `Stone Light`, and `Zinc Light` (`Ctrl+T` or titlebar swatches).
 - **Responsive Across Displays**: Scales cleanly from compact Mobile (`<640px`) and Tablet (`640–1023px`) windows through PC, 2K, 4K, and 8K displays.
+
+## Release Builds & Icons
+
+Tagging `v*` (or running `Release Desktop Builds` via `workflow_dispatch`) builds packaged release artifacts with native OS app icons for:
+
+| OS | Architecture | Target Triple | Artifact |
+| --- | --- | --- | --- |
+| Linux | x86_64 | `x86_64-unknown-linux-gnu` | `.tar.gz` (`.desktop` + PNG/SVG icons + `install.sh`) |
+| Linux | ARM64 | `aarch64-unknown-linux-gnu` | `.tar.gz` (`.desktop` + PNG/SVG icons + `install.sh`) |
+| Windows | x86_64 | `x86_64-pc-windows-msvc` | `.zip` (embedded `.ico` + `VS_VERSION_INFO`) |
+| Windows | ARM64 | `aarch64-pc-windows-msvc` | `.zip` (embedded `.ico` + `VS_VERSION_INFO`) |
+| macOS | Intel x86_64 | `x86_64-apple-darwin` | `.dmg` (`QRGenerator.app` + `AppIcon.icns`) |
 
 ## Quickstart
 

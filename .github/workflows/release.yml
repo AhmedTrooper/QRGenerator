@@ -1,0 +1,218 @@
+name: Release Desktop Builds
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      release_version:
+        description: "Optional version label for manual builds (defaults to Cargo.toml version)"
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  build:
+    name: Build (${{ matrix.label }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - label: Linux x86_64
+            os: ubuntu-24.04
+            target: x86_64-unknown-linux-gnu
+            platform: linux
+            arch: x86_64
+          - label: Linux ARM64
+            os: ubuntu-24.04-arm
+            target: aarch64-unknown-linux-gnu
+            platform: linux
+            arch: arm64
+          - label: Windows x86_64
+            os: windows-latest
+            target: x86_64-pc-windows-msvc
+            platform: windows
+            arch: x86_64
+          - label: Windows ARM64
+            os: windows-11-arm
+            target: aarch64-pc-windows-msvc
+            platform: windows
+            arch: arm64
+          - label: macOS Intel (x86_64)
+            os: macos-15-intel
+            target: x86_64-apple-darwin
+            platform: macos
+            arch: x86_64
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Linux desktop system dependencies
+        if: matrix.platform == 'linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential \
+            pkg-config \
+            libssl-dev \
+            libfontconfig1-dev \
+            libfreetype6-dev \
+            libxcb1-dev \
+            libxcb-render0-dev \
+            libxcb-shape0-dev \
+            libxcb-xfixes0-dev \
+            libxkbcommon-dev \
+            libxkbcommon-x11-dev \
+            libwayland-dev \
+            libxcursor-dev \
+            libxi-dev \
+            libvulkan-dev
+
+      - name: Install Rust toolchain (${{ matrix.target }})
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: stable
+          targets: ${{ matrix.target }}
+
+      - name: Cache Cargo dependencies
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: desktop -> target
+
+      - name: Resolve release version
+        shell: bash
+        run: |
+          if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+            VERSION="${GITHUB_REF_NAME#v}"
+          elif [[ -n "${{ inputs.release_version }}" ]]; then
+            VERSION="${{ inputs.release_version }}"
+          else
+            VERSION="$(awk -F '"' '/^version = / { print $2; exit }' desktop/Cargo.toml)"
+          fi
+          echo "VERSION=${VERSION}" >> "${GITHUB_ENV}"
+
+      - name: Run test suite
+        run: cargo test --manifest-path desktop/Cargo.toml --locked --target ${{ matrix.target }}
+
+      - name: Build release binary
+        run: cargo build --manifest-path desktop/Cargo.toml --locked --release --target ${{ matrix.target }}
+
+      - name: Package Linux tar.gz with desktop entry and icons
+        if: matrix.platform == 'linux'
+        shell: bash
+        run: |
+          set -euo pipefail
+          STAGE="QRGenerator-${VERSION}-linux-${{ matrix.arch }}"
+          mkdir -p "dist" \
+            "${STAGE}/share/applications" \
+            "${STAGE}/share/icons/hicolor/512x512/apps" \
+            "${STAGE}/share/icons/hicolor/scalable/apps"
+
+          cp "desktop/target/${{ matrix.target }}/release/qrgenerator" "${STAGE}/qrgenerator"
+          chmod +x "${STAGE}/qrgenerator"
+          cp "desktop/packaging/linux/install.sh" "${STAGE}/install.sh"
+          chmod +x "${STAGE}/install.sh"
+          cp "desktop/packaging/linux/com.ahmedtrooper.qrgenerator.desktop" \
+            "${STAGE}/share/applications/com.ahmedtrooper.qrgenerator.desktop"
+          cp "desktop/assets/icons/qrgenerator.png" \
+            "${STAGE}/share/icons/hicolor/512x512/apps/com.ahmedtrooper.qrgenerator.png"
+          cp "desktop/assets/icons/qrgenerator.svg" \
+            "${STAGE}/share/icons/hicolor/scalable/apps/com.ahmedtrooper.qrgenerator.svg"
+          cp "README.md" "LICENSE" "${STAGE}/"
+
+          tar -czf "dist/${STAGE}.tar.gz" "${STAGE}"
+
+      - name: Package Windows zip with embedded .ico executable
+        if: matrix.platform == 'windows'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $Stage = "QRGenerator-$($env:VERSION)-windows-${{ matrix.arch }}"
+          New-Item -ItemType Directory -Force -Path "dist", $Stage | Out-Null
+          Copy-Item "desktop/target/${{ matrix.target }}/release/qrgenerator.exe" "$Stage/qrgenerator.exe"
+          Copy-Item "README.md", "LICENSE" $Stage
+          Compress-Archive -Path "$Stage" -DestinationPath "dist/$Stage.zip" -Force
+
+      - name: Package macOS Intel .app bundle and .dmg with AppIcon.icns
+        if: matrix.platform == 'macos'
+        shell: bash
+        run: |
+          set -euo pipefail
+          STAGE_NAME="QRGenerator-${VERSION}-macos-${{ matrix.arch }}"
+          DMG_ROOT="dmg-root"
+          APP_DIR="${DMG_ROOT}/QRGenerator.app"
+          ICONSET="AppIcon.iconset"
+
+          mkdir -p "dist" "${APP_DIR}/Contents/MacOS" "${APP_DIR}/Contents/Resources" "${ICONSET}"
+
+          # Build multi-resolution Apple .icns from 1024x1024 PNG master.
+          MASTER="desktop/assets/icons/qrgenerator-1024.png"
+          for spec in \
+            "16 icon_16x16.png" \
+            "32 icon_16x16@2x.png" \
+            "32 icon_32x32.png" \
+            "64 icon_32x32@2x.png" \
+            "128 icon_128x128.png" \
+            "256 icon_128x128@2x.png" \
+            "256 icon_256x256.png" \
+            "512 icon_256x256@2x.png" \
+            "512 icon_512x512.png" \
+            "1024 icon_512x512@2x.png"; do
+            read -r px out <<< "$spec"
+            sips -z "$px" "$px" "$MASTER" --out "${ICONSET}/${out}" >/dev/null
+          done
+          iconutil -c icns "${ICONSET}" -o "${APP_DIR}/Contents/Resources/AppIcon.icns"
+
+          cp "desktop/target/${{ matrix.target }}/release/qrgenerator" "${APP_DIR}/Contents/MacOS/qrgenerator"
+          chmod +x "${APP_DIR}/Contents/MacOS/qrgenerator"
+
+          sed "s/__VERSION__/${VERSION}/g" desktop/packaging/macos/Info.plist \
+            > "${APP_DIR}/Contents/Info.plist"
+
+          ln -s /Applications "${DMG_ROOT}/Applications"
+          hdiutil create -volname "QRGenerator" -srcfolder "${DMG_ROOT}" -ov -format UDZO \
+            "dist/${STAGE_NAME}.dmg"
+
+      - name: Upload build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: qrgenerator-${{ matrix.platform }}-${{ matrix.arch }}
+          path: dist/*
+          if-no-files-found: error
+
+  release:
+    name: Publish GitHub Release
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - name: Download all platform packages
+        uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+          merge-multiple: true
+
+      - name: Generate SHA-256 checksums
+        shell: bash
+        run: |
+          cd release-assets
+          sha256sum QRGenerator-* > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          files: |
+            release-assets/QRGenerator-*
+            release-assets/SHA256SUMS.txt

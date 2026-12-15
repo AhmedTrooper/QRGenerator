@@ -1,0 +1,26 @@
+1 ICON "qrgenerator.ico"
+
+1 VERSIONINFO
+FILEVERSION 0,1,0,0
+PRODUCTVERSION 0,1,0,0
+FILEOS 0x00040004
+FILETYPE 0x00000001
+BEGIN
+  BLOCK "StringFileInfo"
+  BEGIN
+    BLOCK "040904B0"
+    BEGIN
+      VALUE "CompanyName", "QRGenerator"
+      VALUE "FileDescription", "QRGenerator Desktop QR & Axum LAN File Streamer"
+      VALUE "FileVersion", "0.1.0.0"
+      VALUE "InternalName", "qrgenerator"
+      VALUE "OriginalFilename", "qrgenerator.exe"
+      VALUE "ProductName", "QRGenerator"
+      VALUE "ProductVersion", "0.1.0.0"
+    END
+  END
+  BLOCK "VarFileInfo"
+  BEGIN
+    VALUE "Translation", 0x0409, 1200
+  END
+END

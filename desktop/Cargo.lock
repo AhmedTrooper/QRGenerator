@@ -3990,8 +3990,10 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "axum",
+ "embed-resource",
  "gpui",
  "gpui_platform",
+ "image",
  "mime_guess",
  "percent-encoding",
  "qrcode",

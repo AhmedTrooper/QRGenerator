@@ -31,7 +31,7 @@ while IFS= read -r file; do
         PROJECT.md)
             has_tracker=1
             ;;
-        desktop/src/*|desktop/Cargo.toml|Makefile)
+        desktop/src/*|desktop/build.rs|desktop/Cargo.toml|Makefile|.github/workflows/*)
             needs_tracker=1
             ;;
     esac

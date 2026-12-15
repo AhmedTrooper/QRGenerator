@@ -27,15 +27,23 @@ Native Rust **GPUI 0.3.0** desktop utility paired with an embedded **Axum 0.8 + 
 
 ```text
 QRGenerator/
+├── .github/workflows/
+│   └── release.yml            # Multi-OS release builds (Linux/Win x86+ARM, macOS Intel)
 ├── .gitignore                 # Root Rust, OS, IDE, secret, and temp ignores
 ├── .pre-commit-config.yaml    # Declarative pre-commit hook definitions
 ├── .githooks/                 # Active git hooks (pre-commit + commit-msg)
+├── scripts/
+│   └── generate_icons.py      # Reproducible supersampled app icon generator
 ├── COMMIT_RULES.md            # Conventional Commits & tracker sync rules
 ├── Makefile                   # Build, lint, test, smoke, hooks, tracker checks
 ├── PROJECT.md                 # Project overview + live completeness tracker
 ├── README.md                  # Quickstart & usage guide
 └── desktop/
     ├── Cargo.toml             # gpui 0.3.0, gpui_platform 0.3.0, axum 0.8, tokio, qrcode
+    ├── build.rs               # Windows icon & version resource compiler
+    ├── assets/icons/          # .svg, 1024/512/256 .png, multi-size .ico
+    ├── packaging/             # Linux .desktop + install.sh, macOS Info.plist
+    ├── resources/windows/     # app.rc (1 ICON + VS_VERSION_INFO)
     └── src/
         ├── main.rs            # Entrypoint: GPUI desktop, --headless Axum, --smoke-test
         ├── qr.rs              # QR matrix generation (L/M/Q/H) & crisp SVG export
@@ -71,8 +79,8 @@ make smoke          # Run GPUI native frameless window 2-frame smoke test
 
 > **Policy:** Update this section before every commit that touches `desktop/src/`, `desktop/Cargo.toml`, or `Makefile`. The `.githooks/pre-commit` hook blocks commits when code changes are staged without `PROJECT.md`.
 
-**Last Updated:** 2026-12-16 03:32 +06:00  
-**Overall Progress:** 100% (shadcn/ui Zinc themes, Oklab gradients, web cursors & GPU motion verified)
+**Last Updated:** 2026-12-16 03:40 +06:00  
+**Overall Progress:** 100% (App icons, OS packaging, and 5-target GitHub Actions release workflow verified)
 
 | Area | Deliverable | Status | Progress | Verification Notes |
 | --- | --- | --- | --- | --- |
@@ -82,5 +90,7 @@ make smoke          # Run GPUI native frameless window 2-frame smoke test
 | Axum Streamer | `desktop/src/server/` (`ShareState`, `ServerController`, RFC 9110 `Range`) | `[x]` Done | 100% | Integration tests + live `--headless` `curl` verified (`200`, `206`, `416`, `?download=1`, `/t/`, `404`) |
 | Native GPUI UI | `desktop/src/ui/` (Custom titlebar, 6 themes, Mobile-8K layout, QR canvas, TextInput) | `[x]` Done | 100% | Unit tests + `make smoke` 2-frame render verified |
 | shadcn/ui & Motion | `components.rs`, Oklab gradients, `ButtonRadius`, web cursors, GPU animations | `[x]` Done | 100% | Verified with `make check` + `make smoke` (Zinc Dark -> Zinc Light, `PointingHand`/`OpenHand`/`ClosedHand`/`IBeam`/`OperationNotAllowed`) |
+| Icons & Packaging | `scripts/generate_icons.py`, `.ico`/`.png`/`.svg`, `build.rs`, `app.rc`, `.desktop`, `Info.plist` | `[x]` Done | 100% | 7-size `.ico`, valid `Info.plist`, X11/Wayland runtime icon test passed |
+| CI/CD Release | `.github/workflows/release.yml` (Linux/Win x86+ARM, macOS Intel only) | `[x]` Done | 100% | YAML + 5-target matrix verified (Apple Silicon excluded as requested) |
 | Tooling & Rules | `Makefile`, `COMMIT_RULES.md`, `.githooks/`, `.pre-commit-config.yaml` | `[x]` Done | 100% | `core.hooksPath=.githooks`; `pre-commit` & `commit-msg` verified on commits |
-| End-to-End QA | `make check`, `make smoke`, live `--headless` verification | `[x]` Done | 100% | `fmt-check`, `clippy -D warnings` (0 warnings), `cargo test` (15/15 passed), `tracker-check` passed |
+| End-to-End QA | `make check`, `make smoke`, live `--headless` verification | `[x]` Done | 100% | `fmt-check`, `clippy -D warnings` (0 warnings), `cargo test` (16/16 passed), `tracker-check` passed |

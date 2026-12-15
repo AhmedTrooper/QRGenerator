@@ -1,3 +1,8 @@
+#![cfg_attr(
+    all(not(debug_assertions), target_os = "windows"),
+    windows_subsystem = "windows"
+)]
+
 mod network;
 mod qr;
 mod server;
@@ -17,6 +22,15 @@ use gpui::{
 
 use crate::server::{ServerController, ServerStatus, ShareState};
 use crate::ui::QrBridgeApp;
+
+const APP_ID: &str = "com.ahmedtrooper.qrgenerator";
+const EMBEDDED_ICON_PNG: &[u8] = include_bytes!("../assets/icons/qrgenerator-256.png");
+
+fn load_window_icon() -> Option<Arc<image::RgbaImage>> {
+    image::load_from_memory_with_format(EMBEDDED_ICON_PNG, image::ImageFormat::Png)
+        .ok()
+        .map(|img| Arc::new(img.into_rgba8()))
+}
 
 struct CliOptions {
     headless: bool,
@@ -129,6 +143,9 @@ fn run_smoke_test() -> anyhow::Result<()> {
                     WindowOptions {
                         window_bounds: Some(WindowBounds::Windowed(bounds)),
                         titlebar: None,
+                        app_owns_titlebar_drag: true,
+                        app_id: Some(APP_ID.to_string()),
+                        icon: load_window_icon(),
                         window_decorations: Some(WindowDecorations::Client),
                         window_background: WindowBackgroundAppearance::Opaque,
                         ..Default::default()
@@ -186,6 +203,9 @@ fn run_desktop(opts: CliOptions) -> anyhow::Result<()> {
                     window_bounds: Some(WindowBounds::Windowed(bounds)),
                     window_min_size: Some(size(px(360.0), px(520.0))),
                     titlebar: None,
+                    app_owns_titlebar_drag: true,
+                    app_id: Some(APP_ID.to_string()),
+                    icon: load_window_icon(),
                     window_decorations: Some(WindowDecorations::Client),
                     window_background: WindowBackgroundAppearance::Opaque,
                     ..Default::default()
@@ -217,5 +237,17 @@ fn main() -> anyhow::Result<()> {
         run_headless(&opts)
     } else {
         run_desktop(opts)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn window_icon_decodes_as_256x256_rgba() {
+        let icon = load_window_icon().expect("embedded icon PNG should decode");
+        assert_eq!(icon.width(), 256);
+        assert_eq!(icon.height(), 256);
     }
 }
