@@ -19,7 +19,9 @@ use gpui::{
 use crate::network;
 use crate::qr::{QrEcLevel, QrMatrix};
 use crate::server::{ServerController, ServerStatus, ShareState, SharedFileSnapshot};
-use crate::ui::components::{ButtonSize, ButtonVariant, shadcn_badge, shadcn_button, shadcn_card};
+use crate::ui::components::{
+    ButtonSize, ButtonVariant, shadcn_badge, shadcn_button, shadcn_card, shadcn_tooltip,
+};
 use crate::ui::qr_canvas::render_qr_canvas;
 use crate::ui::responsive::LayoutMetrics;
 use crate::ui::text_input::{TextInput, TextInputEvent};
@@ -549,6 +551,15 @@ impl QrBridgeApp {
             .on_click(cx.listener(move |this, _, _, cx| {
                 this.switch_tab(tab, cx);
             }))
+            .tooltip(shadcn_tooltip(
+                match tab {
+                    AppTab::LinkAndText => "Generate QR codes for URLs and plain text",
+                    AppTab::FileStream => "Share and stream local files to mobile over Wi-Fi",
+                },
+                None,
+                p,
+                metrics,
+            ))
             .child(label)
             .into_any_element()
     }
@@ -606,42 +617,74 @@ impl QrBridgeApp {
                     .flex_row()
                     .flex_wrap()
                     .gap(px((8.0 * metrics.scale).round()))
-                    .child(shadcn_button(
-                        "btn-paste",
-                        "Paste Clipboard",
-                        ButtonVariant::Secondary,
-                        ButtonSize::Default,
-                        r,
-                        false,
-                        p,
-                        metrics,
-                        cx.listener(|this, _, _, cx| this.paste_from_clipboard(cx)),
-                    ))
-                    .child(shadcn_button(
-                        "btn-clear",
-                        "Clear",
-                        ButtonVariant::Ghost,
-                        ButtonSize::Default,
-                        r,
-                        is_empty,
-                        p,
-                        metrics,
-                        cx.listener(|this, _, _, cx| {
-                            this.text_input.update(cx, |input, cx| input.clear(cx));
-                            this.recompute_qr(cx);
-                        }),
-                    ))
-                    .child(shadcn_button(
-                        "btn-export-svg",
-                        "Export SVG",
-                        ButtonVariant::Outline,
-                        ButtonSize::Default,
-                        r,
-                        !has_qr,
-                        p,
-                        metrics,
-                        cx.listener(|this, _, _, cx| this.export_qr_svg(cx)),
-                    )),
+                    .child(
+                        shadcn_button(
+                            "btn-paste",
+                            "Paste Clipboard",
+                            ButtonVariant::Secondary,
+                            ButtonSize::Default,
+                            r,
+                            false,
+                            p,
+                            metrics,
+                            cx.listener(|this, _, _, cx| this.paste_from_clipboard(cx)),
+                        )
+                        .tooltip(shadcn_tooltip(
+                            "Replace input with clipboard text",
+                            None,
+                            p,
+                            metrics,
+                        )),
+                    )
+                    .child(
+                        shadcn_button(
+                            "btn-clear",
+                            "Clear",
+                            ButtonVariant::Ghost,
+                            ButtonSize::Default,
+                            r,
+                            is_empty,
+                            p,
+                            metrics,
+                            cx.listener(|this, _, _, cx| {
+                                this.text_input.update(cx, |input, cx| input.clear(cx));
+                                this.recompute_qr(cx);
+                            }),
+                        )
+                        .tooltip(shadcn_tooltip(
+                            if is_empty {
+                                "Input is already empty"
+                            } else {
+                                "Clear text composer"
+                            },
+                            None,
+                            p,
+                            metrics,
+                        )),
+                    )
+                    .child(
+                        shadcn_button(
+                            "btn-export-svg",
+                            "Export SVG",
+                            ButtonVariant::Outline,
+                            ButtonSize::Default,
+                            r,
+                            !has_qr,
+                            p,
+                            metrics,
+                            cx.listener(|this, _, _, cx| this.export_qr_svg(cx)),
+                        )
+                        .tooltip(shadcn_tooltip(
+                            if !has_qr {
+                                "Generate a QR code first"
+                            } else {
+                                "Export crisp vector QR code as .svg"
+                            },
+                            None,
+                            p,
+                            metrics,
+                        )),
+                    ),
             )
             // Delivery Mode & EC Level
             .child(
@@ -671,45 +714,61 @@ impl QrBridgeApp {
                                     .flex()
                                     .flex_row()
                                     .gap(px(6.0))
-                                    .child(shadcn_button(
-                                        "delivery-direct",
-                                        "Direct QR",
-                                        if self.delivery_mode == TextDeliveryMode::DirectQr {
-                                            ButtonVariant::Primary
-                                        } else {
-                                            ButtonVariant::Outline
-                                        },
-                                        ButtonSize::Sm,
-                                        r,
-                                        false,
-                                        p,
-                                        metrics,
-                                        cx.listener(|this, _, _, cx| {
-                                            this.delivery_mode = TextDeliveryMode::DirectQr;
-                                            this.recompute_qr(cx);
-                                        }),
-                                    ))
-                                    .child(shadcn_button(
-                                        "delivery-lan",
-                                        "Axum /t/ Stream",
-                                        if self.delivery_mode == TextDeliveryMode::LanPlainText {
-                                            ButtonVariant::Primary
-                                        } else {
-                                            ButtonVariant::Outline
-                                        },
-                                        ButtonSize::Sm,
-                                        r,
-                                        false,
-                                        p,
-                                        metrics,
-                                        cx.listener(|this, _, _, cx| {
-                                            this.delivery_mode = TextDeliveryMode::LanPlainText;
-                                            if !this.server.is_running() {
-                                                let _ = this.server.start(this.preferred_port);
-                                            }
-                                            this.recompute_qr(cx);
-                                        }),
-                                    )),
+                                    .child(
+                                        shadcn_button(
+                                            "delivery-direct",
+                                            "Direct QR",
+                                            if self.delivery_mode == TextDeliveryMode::DirectQr {
+                                                ButtonVariant::Primary
+                                            } else {
+                                                ButtonVariant::Outline
+                                            },
+                                            ButtonSize::Sm,
+                                            r,
+                                            false,
+                                            p,
+                                            metrics,
+                                            cx.listener(|this, _, _, cx| {
+                                                this.delivery_mode = TextDeliveryMode::DirectQr;
+                                                this.recompute_qr(cx);
+                                            }),
+                                        )
+                                        .tooltip(shadcn_tooltip(
+                                            "Encode text directly inside the QR code (works offline)",
+                                            None,
+                                            p,
+                                            metrics,
+                                        )),
+                                    )
+                                    .child(
+                                        shadcn_button(
+                                            "delivery-lan",
+                                            "Axum /t/ Stream",
+                                            if self.delivery_mode == TextDeliveryMode::LanPlainText {
+                                                ButtonVariant::Primary
+                                            } else {
+                                                ButtonVariant::Outline
+                                            },
+                                            ButtonSize::Sm,
+                                            r,
+                                            false,
+                                            p,
+                                            metrics,
+                                            cx.listener(|this, _, _, cx| {
+                                                this.delivery_mode = TextDeliveryMode::LanPlainText;
+                                                if !this.server.is_running() {
+                                                    let _ = this.server.start(this.preferred_port);
+                                                }
+                                                this.recompute_qr(cx);
+                                            }),
+                                        )
+                                        .tooltip(shadcn_tooltip(
+                                            "Host long text at HTTP /t/{token} for a compact QR",
+                                            None,
+                                            p,
+                                            metrics,
+                                        )),
+                                    ),
                             ),
                     )
                     .child(
@@ -775,6 +834,15 @@ impl QrBridgeApp {
                                                     this.ec_level = ec;
                                                     this.recompute_qr(cx);
                                                 }))
+                                                .tooltip(shadcn_tooltip(
+                                                    format!(
+                                                        "Error correction {} — higher tolerates damage",
+                                                        ec.description()
+                                                    ),
+                                                    None,
+                                                    p,
+                                                    metrics,
+                                                ))
                                                 .child(ec.short_label())
                                         },
                                     )),
@@ -907,36 +975,56 @@ impl QrBridgeApp {
                                     .flex_row()
                                     .flex_wrap()
                                     .gap(px(6.0))
-                                    .child(shadcn_button(
-                                        "btn-toggle-server",
-                                        if server_running {
-                                            "Stop Server"
-                                        } else {
-                                            "Start Server"
-                                        },
-                                        if server_running {
-                                            ButtonVariant::Destructive
-                                        } else {
-                                            ButtonVariant::Primary
-                                        },
-                                        ButtonSize::Sm,
-                                        r,
-                                        false,
-                                        p,
-                                        metrics,
-                                        cx.listener(|this, _, _, cx| this.toggle_server(cx)),
-                                    ))
-                                    .child(shadcn_button(
-                                        "btn-cycle-ip",
-                                        format!("IP: {active_ip}"),
-                                        ButtonVariant::Outline,
-                                        ButtonSize::Sm,
-                                        r,
-                                        false,
-                                        p,
-                                        metrics,
-                                        cx.listener(|this, _, _, cx| this.cycle_lan_ip(cx)),
-                                    )),
+                                    .child(
+                                        shadcn_button(
+                                            "btn-toggle-server",
+                                            if server_running {
+                                                "Stop Server"
+                                            } else {
+                                                "Start Server"
+                                            },
+                                            if server_running {
+                                                ButtonVariant::Destructive
+                                            } else {
+                                                ButtonVariant::Primary
+                                            },
+                                            ButtonSize::Sm,
+                                            r,
+                                            false,
+                                            p,
+                                            metrics,
+                                            cx.listener(|this, _, _, cx| this.toggle_server(cx)),
+                                        )
+                                        .tooltip(shadcn_tooltip(
+                                            if server_running {
+                                                "Stop Axum server immediately (aborts active downloads)"
+                                            } else {
+                                                "Start Axum HTTP file server on LAN"
+                                            },
+                                            None,
+                                            p,
+                                            metrics,
+                                        )),
+                                    )
+                                    .child(
+                                        shadcn_button(
+                                            "btn-cycle-ip",
+                                            format!("IP: {active_ip}"),
+                                            ButtonVariant::Outline,
+                                            ButtonSize::Sm,
+                                            r,
+                                            false,
+                                            p,
+                                            metrics,
+                                            cx.listener(|this, _, _, cx| this.cycle_lan_ip(cx)),
+                                        )
+                                        .tooltip(shadcn_tooltip(
+                                            "Switch active LAN network interface IP",
+                                            None,
+                                            p,
+                                            metrics,
+                                        )),
+                                    ),
                             ),
                     )
                     // Telemetry Badges
@@ -1008,49 +1096,77 @@ impl QrBridgeApp {
                                     .flex()
                                     .flex_row()
                                     .gap(px(6.0))
-                                    .child(shadcn_button(
-                                        "btn-default-disp",
-                                        if self.default_force_download {
-                                            "Default: Download"
-                                        } else {
-                                            "Default: Stream"
-                                        },
-                                        ButtonVariant::Outline,
-                                        ButtonSize::Sm,
-                                        r,
-                                        false,
-                                        p,
-                                        metrics,
-                                        cx.listener(|this, _, _, cx| {
-                                            this.default_force_download =
-                                                !this.default_force_download;
-                                            cx.notify();
-                                        }),
-                                    ))
-                                    .child(shadcn_button(
-                                        "btn-paste-paths",
-                                        "Paste Path",
-                                        ButtonVariant::Secondary,
-                                        ButtonSize::Sm,
-                                        r,
-                                        false,
-                                        p,
-                                        metrics,
-                                        cx.listener(|this, _, _, cx| {
-                                            this.paste_file_paths_from_clipboard(cx);
-                                        }),
-                                    ))
-                                    .child(shadcn_button(
-                                        "btn-add-files",
-                                        "+ Add Files",
-                                        ButtonVariant::Primary,
-                                        ButtonSize::Sm,
-                                        r,
-                                        false,
-                                        p,
-                                        metrics,
-                                        cx.listener(|this, _, _, cx| this.open_file_picker(cx)),
-                                    )),
+                                    .child(
+                                        shadcn_button(
+                                            "btn-default-disp",
+                                            if self.default_force_download {
+                                                "Default: Download"
+                                            } else {
+                                                "Default: Stream"
+                                            },
+                                            ButtonVariant::Outline,
+                                            ButtonSize::Sm,
+                                            r,
+                                            false,
+                                            p,
+                                            metrics,
+                                            cx.listener(|this, _, _, cx| {
+                                                this.default_force_download =
+                                                    !this.default_force_download;
+                                                cx.notify();
+                                            }),
+                                        )
+                                        .tooltip(shadcn_tooltip(
+                                            if self.default_force_download {
+                                                "New files download directly to phone (?download=1)"
+                                            } else {
+                                                "New files open inline for media streaming"
+                                            },
+                                            None,
+                                            p,
+                                            metrics,
+                                        )),
+                                    )
+                                    .child(
+                                        shadcn_button(
+                                            "btn-paste-paths",
+                                            "Paste Path",
+                                            ButtonVariant::Secondary,
+                                            ButtonSize::Sm,
+                                            r,
+                                            false,
+                                            p,
+                                            metrics,
+                                            cx.listener(|this, _, _, cx| {
+                                                this.paste_file_paths_from_clipboard(cx);
+                                            }),
+                                        )
+                                        .tooltip(shadcn_tooltip(
+                                            "Share copied file paths or file:// URIs from clipboard",
+                                            None,
+                                            p,
+                                            metrics,
+                                        )),
+                                    )
+                                    .child(
+                                        shadcn_button(
+                                            "btn-add-files",
+                                            "+ Add Files",
+                                            ButtonVariant::Primary,
+                                            ButtonSize::Sm,
+                                            r,
+                                            false,
+                                            p,
+                                            metrics,
+                                            cx.listener(|this, _, _, cx| this.open_file_picker(cx)),
+                                        )
+                                        .tooltip(shadcn_tooltip(
+                                            "Browse and select local files to share",
+                                            None,
+                                            p,
+                                            metrics,
+                                        )),
+                                    ),
                             ),
                     )
                     // Drag & drop target with pointer + active press feel (drop handled window-wide)
@@ -1078,6 +1194,12 @@ impl QrBridgeApp {
                             })
                             .active(|s| s.opacity(0.84))
                             .on_click(cx.listener(|this, _, _, cx| this.open_file_picker(cx)))
+                            .tooltip(shadcn_tooltip(
+                                "Click to browse files, or drag & drop files/folders anywhere",
+                                None,
+                                p,
+                                metrics,
+                            ))
                             .child(
                                 "Drop files or folders anywhere in this window, paste paths, or click to pick files",
                             ),
@@ -1201,6 +1323,12 @@ impl QrBridgeApp {
                         this.selected_file_token = Some(tok_select.clone());
                         this.recompute_qr(cx);
                     }))
+                    .tooltip(shadcn_tooltip(
+                        "Display scannable QR code for this file",
+                        None,
+                        p,
+                        metrics,
+                    ))
                     .child(
                         div()
                             .flex()
@@ -1226,6 +1354,11 @@ impl QrBridgeApp {
                                     .child(small_badge_btn(
                                         ("file-disp", idx),
                                         if file.force_download { "DL" } else { "Stream" },
+                                        if file.force_download {
+                                            "Direct download mode — click to switch to inline stream"
+                                        } else {
+                                            "Inline stream mode — click to switch to direct download"
+                                        },
                                         p,
                                         metrics,
                                         r,
@@ -1237,6 +1370,7 @@ impl QrBridgeApp {
                                     .child(small_badge_btn(
                                         ("file-copy", idx),
                                         "Copy",
+                                        "Copy file download URL to clipboard",
                                         p,
                                         metrics,
                                         r,
@@ -1278,6 +1412,12 @@ impl QrBridgeApp {
                                                 }
                                                 this.recompute_qr(cx);
                                             }))
+                                            .tooltip(shadcn_tooltip(
+                                                "Stop sharing this file and revoke its QR link",
+                                                None,
+                                                p,
+                                                metrics,
+                                            ))
                                             .child("×"),
                                     ),
                             ),
@@ -1404,6 +1544,12 @@ impl QrBridgeApp {
                             .hover(|s| s.bg(p.secondary_hover).border_color(p.border_hover))
                             .active(|s| s.opacity(0.84))
                             .on_click(cx.listener(|this, _, _, cx| this.copy_qr_target(cx)))
+                            .tooltip(shadcn_tooltip(
+                                "Click to copy active QR target to clipboard",
+                                None,
+                                p,
+                                metrics,
+                            ))
                     })
                     .when(!has_target, |el| el.cursor(CursorStyle::Arrow))
                     .flex()
@@ -1448,36 +1594,62 @@ impl QrBridgeApp {
                             metrics,
                             cx.listener(|this, _, _, cx| this.copy_qr_target(cx)),
                         )
-                        .flex_1(),
+                        .flex_1()
+                        .tooltip(shadcn_tooltip(
+                            if has_target {
+                                "Copy active QR URL or text to clipboard"
+                            } else {
+                                "No active QR target to copy"
+                            },
+                            None,
+                            p,
+                            metrics,
+                        )),
                     )
-                    .child(shadcn_button(
-                        "btn-radius-cycle",
-                        r.label(),
-                        ButtonVariant::Outline,
-                        ButtonSize::Default,
-                        r,
-                        false,
-                        p,
-                        metrics,
-                        cx.listener(|this, _, _, cx| {
-                            this.button_radius = this.button_radius.next();
-                            this.set_notice(this.button_radius.label(), false, cx);
-                        }),
-                    ))
-                    .child(shadcn_button(
-                        "btn-theme-next",
-                        self.theme.name(),
-                        ButtonVariant::Secondary,
-                        ButtonSize::Default,
-                        r,
-                        false,
-                        p,
-                        metrics,
-                        cx.listener(|this, _, _, cx| {
-                            this.theme = this.theme.next();
-                            this.set_notice(format!("Theme: {}", this.theme.name()), false, cx);
-                        }),
-                    )),
+                    .child(
+                        shadcn_button(
+                            "btn-radius-cycle",
+                            r.label(),
+                            ButtonVariant::Outline,
+                            ButtonSize::Default,
+                            r,
+                            false,
+                            p,
+                            metrics,
+                            cx.listener(|this, _, _, cx| {
+                                this.button_radius = this.button_radius.next();
+                                this.set_notice(this.button_radius.label(), false, cx);
+                            }),
+                        )
+                        .tooltip(shadcn_tooltip(
+                            "Cycle corner roundness (Soft / Rounded / Pill)",
+                            None,
+                            p,
+                            metrics,
+                        )),
+                    )
+                    .child(
+                        shadcn_button(
+                            "btn-theme-next",
+                            self.theme.name(),
+                            ButtonVariant::Secondary,
+                            ButtonSize::Default,
+                            r,
+                            false,
+                            p,
+                            metrics,
+                            cx.listener(|this, _, _, cx| {
+                                this.theme = this.theme.next();
+                                this.set_notice(format!("Theme: {}", this.theme.name()), false, cx);
+                            }),
+                        )
+                        .tooltip(shadcn_tooltip(
+                            "Cycle color theme (Dark → Light)",
+                            Some("Ctrl+T"),
+                            p,
+                            metrics,
+                        )),
+                    ),
             )
             .into_any_element()
     }
@@ -1575,6 +1747,12 @@ impl Render for QrBridgeApp {
                             this.status_notice = None;
                             cx.notify();
                         }))
+                        .tooltip(shadcn_tooltip(
+                            "Click to dismiss notification",
+                            None,
+                            palette,
+                            metrics,
+                        ))
                         .flex()
                         .flex_row()
                         .items_center()
@@ -1619,6 +1797,7 @@ impl Render for QrBridgeApp {
 fn small_badge_btn(
     id: (&'static str, usize),
     label: &'static str,
+    tooltip_text: &'static str,
     palette: ThemePalette,
     metrics: LayoutMetrics,
     radius: ButtonRadius,
@@ -1646,6 +1825,7 @@ fn small_badge_btn(
             cx.stop_propagation();
         })
         .on_click(on_click)
+        .tooltip(shadcn_tooltip(tooltip_text, None, palette, metrics))
         .child(label)
         .into_any_element()
 }

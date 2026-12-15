@@ -1,7 +1,7 @@
 use std::net::SocketAddr;
 use std::pin::Pin;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::task::{Context, Poll};
 use std::time::UNIX_EPOCH;
 
@@ -29,6 +29,12 @@ const RFC5987_ATTR_ENCODE_SET: &AsciiSet = &NON_ALPHANUMERIC
     .remove(b'_')
     .remove(b'~');
 
+#[derive(Clone)]
+struct RouterState {
+    share: Arc<ShareState>,
+    cancel_flag: Arc<AtomicBool>,
+}
+
 #[derive(Debug, Deserialize, Default)]
 pub struct FileQuery {
     pub download: Option<u8>,
@@ -46,17 +52,17 @@ pub struct HealthResponse {
 
 /// Builds the pure Axum HTTP file-streaming and plain-text router (zero web UI).
 /// Axum's `get(...)` automatically routes both `GET` and `HEAD`.
-pub fn build_router(state: Arc<ShareState>) -> Router {
+pub fn build_router(share: Arc<ShareState>, cancel_flag: Arc<AtomicBool>) -> Router {
     Router::new()
         .route("/health", get(health_handler))
         .route("/f/{token}", get(stream_file_token))
         .route("/f/{token}/{filename}", get(stream_file_named))
         .route("/t/{token}", get(plain_text_handler))
-        .with_state(state)
+        .with_state(RouterState { share, cancel_flag })
 }
 
-async fn health_handler(State(state): State<Arc<ShareState>>) -> Json<HealthResponse> {
-    let stats = state.stats();
+async fn health_handler(State(state): State<RouterState>) -> Json<HealthResponse> {
+    let stats = state.share.stats();
     Json(HealthResponse {
         status: "ok".to_string(),
         shared_files: stats.shared_files,
@@ -69,11 +75,11 @@ async fn health_handler(State(state): State<Arc<ShareState>>) -> Json<HealthResp
 
 async fn plain_text_handler(
     method: Method,
-    State(state): State<Arc<ShareState>>,
+    State(state): State<RouterState>,
     ConnectInfo(peer): ConnectInfo<SocketAddr>,
     Path(token): Path<String>,
 ) -> Response {
-    let Some(entry) = state.get_text(&token) else {
+    let Some(entry) = state.share.get_text(&token) else {
         return (StatusCode::NOT_FOUND, "Text token not found").into_response();
     };
 
@@ -92,7 +98,7 @@ async fn plain_text_handler(
     }
 
     entry.reads.fetch_add(1, Ordering::Relaxed);
-    state.record_event(
+    state.share.record_event(
         "TEXT READ",
         peer.ip().to_string(),
         format!("{} chars", entry.content.chars().count()),
@@ -103,7 +109,7 @@ async fn plain_text_handler(
 
 async fn stream_file_token(
     method: Method,
-    State(state): State<Arc<ShareState>>,
+    State(state): State<RouterState>,
     ConnectInfo(peer): ConnectInfo<SocketAddr>,
     Path(token): Path<String>,
     Query(query): Query<FileQuery>,
@@ -114,7 +120,7 @@ async fn stream_file_token(
 
 async fn stream_file_named(
     method: Method,
-    State(state): State<Arc<ShareState>>,
+    State(state): State<RouterState>,
     ConnectInfo(peer): ConnectInfo<SocketAddr>,
     Path((token, _filename)): Path<(String, String)>,
     Query(query): Query<FileQuery>,
@@ -125,13 +131,13 @@ async fn stream_file_named(
 
 async fn stream_file_inner(
     method: Method,
-    state: Arc<ShareState>,
+    state: RouterState,
     peer: Option<SocketAddr>,
     token: String,
     query: FileQuery,
     req_headers: HeaderMap,
 ) -> Response {
-    let Some(entry) = state.get_file(&token) else {
+    let Some(entry) = state.share.get_file(&token) else {
         return (StatusCode::NOT_FOUND, "Shared file token not found").into_response();
     };
 
@@ -226,7 +232,7 @@ async fn stream_file_inner(
         let peer_label = peer
             .map(|p| p.ip().to_string())
             .unwrap_or_else(|| "client".to_string());
-        state.record_event(
+        state.share.record_event(
             if force_download { "DOWNLOAD" } else { "STREAM" },
             entry.file_name.clone(),
             format!("-> {peer_label} ({})", network::format_bytes(file_size)),
@@ -241,6 +247,7 @@ async fn stream_file_inner(
         file.take(length),
         Arc::clone(&entry.bytes_streamed),
         Arc::clone(&entry.active_streams),
+        Arc::clone(&state.cancel_flag),
     );
     let reader_stream = ReaderStream::with_capacity(limited_reader, STREAM_CHUNK_BYTES);
 
@@ -321,20 +328,27 @@ fn build_content_disposition(file_name: &str, force_download: bool) -> String {
     format!("{kind}; filename=\"{ascii_fallback}\"; filename*=UTF-8''{utf8_encoded}")
 }
 
-/// AsyncRead wrapper that atomically records streamed bytes and active streams.
+/// AsyncRead wrapper that atomically records streamed bytes, active streams, and reacts immediately to server stop.
 struct TrackedReader<R> {
     inner: R,
     bytes_streamed: Arc<AtomicU64>,
     active_streams: Arc<AtomicUsize>,
+    cancel_flag: Arc<AtomicBool>,
 }
 
 impl<R> TrackedReader<R> {
-    fn new(inner: R, bytes_streamed: Arc<AtomicU64>, active_streams: Arc<AtomicUsize>) -> Self {
+    fn new(
+        inner: R,
+        bytes_streamed: Arc<AtomicU64>,
+        active_streams: Arc<AtomicUsize>,
+        cancel_flag: Arc<AtomicBool>,
+    ) -> Self {
         active_streams.fetch_add(1, Ordering::Relaxed);
         Self {
             inner,
             bytes_streamed,
             active_streams,
+            cancel_flag,
         }
     }
 }
@@ -351,6 +365,12 @@ impl<R: AsyncRead + Unpin> AsyncRead for TrackedReader<R> {
         cx: &mut Context<'_>,
         buf: &mut ReadBuf<'_>,
     ) -> Poll<std::io::Result<()>> {
+        if self.cancel_flag.load(Ordering::Relaxed) {
+            return Poll::Ready(Err(std::io::Error::new(
+                std::io::ErrorKind::ConnectionAborted,
+                "Axum server stopped",
+            )));
+        }
         let before = buf.filled().len();
         let poll = Pin::new(&mut self.inner).poll_read(cx, buf);
         if let Poll::Ready(Ok(())) = &poll {
@@ -367,6 +387,7 @@ impl<R: AsyncRead + Unpin> AsyncRead for TrackedReader<R> {
 mod tests {
     use super::*;
     use crate::server::{ServerController, ServerStatus};
+    use std::time::{Duration, Instant};
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
     #[test]
@@ -532,6 +553,85 @@ mod tests {
             let (head, _) = http_request(port, "GET", "/f/nonexistent_token", &[]).await;
             assert!(head.starts_with("HTTP/1.1 404"));
         });
+
+        controller.stop();
+        let _ = std::fs::remove_file(&temp_path);
+    }
+
+    #[test]
+    fn stops_immediately_while_large_file_download_is_in_progress() {
+        let temp_path = std::env::temp_dir().join(format!(
+            "qrgenerator_large_stop_test_{}.bin",
+            std::process::id()
+        ));
+        let payload = vec![0x5Au8; 8 * 1024 * 1024];
+        std::fs::write(&temp_path, &payload).expect("write 8MB temp file");
+
+        let state = Arc::new(ShareState::new());
+        let file_snap = state.add_file(temp_path.clone(), true).expect("add file");
+        let controller = ServerController::new(Arc::clone(&state));
+        let status = controller.start(0).expect("start server");
+        let port = match status {
+            ServerStatus::Running { port, .. } => port,
+            other => panic!("unexpected status: {other:?}"),
+        };
+
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+
+        let _stalled_client = rt.block_on(async {
+            let mut stream = tokio::net::TcpStream::connect(("127.0.0.1", port))
+                .await
+                .expect("connect");
+            let req = format!(
+                "GET /f/{}/huge.bin HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\n\r\n",
+                file_snap.token
+            );
+            stream.write_all(req.as_bytes()).await.expect("write");
+
+            // Read only the beginning of the response and leave the socket stalled mid-download.
+            let mut buf = [0u8; 2048];
+            let mut read_total = 0usize;
+            while read_total < buf.len() {
+                let n = stream.read(&mut buf[read_total..]).await.expect("read partial");
+                if n == 0 {
+                    break;
+                }
+                read_total += n;
+            }
+            assert!(read_total > 0);
+            stream
+        });
+
+        assert!(
+            state.stats().active_streams >= 1,
+            "expected active in-flight stream before stop"
+        );
+
+        let started = Instant::now();
+        controller.stop();
+        let stop_elapsed = started.elapsed();
+        assert!(
+            stop_elapsed < Duration::from_millis(250),
+            "stop() blocked UI for {stop_elapsed:?}"
+        );
+        assert!(!controller.is_running());
+
+        // Wait briefly for the aborted Tokio tasks to drop TrackedReader and release sockets.
+        let deadline = Instant::now() + Duration::from_millis(300);
+        while state.stats().active_streams > 0 && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert_eq!(state.stats().active_streams, 0);
+
+        // Verify the port was freed immediately and can be rebound.
+        let restarted = controller.start(port).expect("restart on same port");
+        match restarted {
+            ServerStatus::Running { port: p, .. } => assert_eq!(p, port),
+            other => panic!("unexpected restart status: {other:?}"),
+        }
 
         controller.stop();
         let _ = std::fs::remove_file(&temp_path);

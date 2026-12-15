@@ -79,18 +79,18 @@ make smoke          # Run GPUI native frameless window 2-frame smoke test
 
 > **Policy:** Update this section before every commit that touches `desktop/src/`, `desktop/Cargo.toml`, or `Makefile`. The `.githooks/pre-commit` hook blocks commits when code changes are staged without `PROJECT.md`.
 
-**Last Updated:** 2026-12-16 03:58 +06:00  
-**Overall Progress:** 100% (Hardened mobile file downloads: HEAD, ETag/If-Range, nosniff, RFC 3986/5987, folder & clipboard-path sharing)
+**Last Updated:** 2026-12-16 05:22 +06:00  
+**Overall Progress:** 100% (Fixed mid-download server stop UI freeze + added shadcn tooltips across controls)
 
 | Area | Deliverable | Status | Progress | Verification Notes |
 | --- | --- | --- | --- | --- |
 | Repo Hygiene | Root `.gitignore` & remove nested `desktop/.git` | `[x]` Done | 100% | `.gitignore` verified; `desktop/.git` removed; `git status` clean |
 | QR Engine | `desktop/src/qr.rs` (`QrMatrix`, `QrEcLevel`, SVG) | `[x]` Done | 100% | Unit tests passed (empty guard, L/M/Q/H, Unicode, crisp SVG export) |
 | LAN Discovery | `desktop/src/network.rs` (LAN IPv4 priority, RFC 3986 URLs, clipboard path parser) | `[x]` Done | 100% | Unit tests passed (Wi-Fi/LAN priority, ASCII URL encoding, `file://` URI parsing) |
-| Axum Streamer | `desktop/src/server/` (`ShareState::add_path`, `HEAD`, `ETag`, `If-Range`, `nosniff`, RFC 9110 `Range`) | `[x]` Done | 100% | Integration tests + live `--headless` `curl` verified (`HEAD`, `200`, `206`, `If-Range`, `416`, `404`) |
-| Native GPUI UI | `desktop/src/ui/` (Custom titlebar, 6 themes, Mobile-8K layout, QR canvas, TextInput) | `[x]` Done | 100% | Unit tests + `make smoke` 2-frame render verified |
-| shadcn/ui & Motion | `components.rs`, Oklab gradients, `ButtonRadius`, web cursors, GPU animations | `[x]` Done | 100% | Verified with `make check` + `make smoke` (Zinc Dark -> Zinc Light, `PointingHand`/`OpenHand`/`ClosedHand`/`IBeam`/`OperationNotAllowed`) |
+| Axum Streamer | `desktop/src/server/` (`ShareState`, non-blocking `ServerController::stop`, `HEAD`, `ETag`, `If-Range`, `nosniff`) | `[x]` Done | 100% | Integration tests (incl. 8MB stalled-download stop `<250ms` + port rebind) + live `curl` verified |
+| Native GPUI UI | `desktop/src/ui/` (Custom titlebar, 6 themes, Mobile-8K layout, QR canvas, TextInput) | `[x]` Done | 100% | Unit tests + `make smoke` (debug & release binary) 2-frame render verified |
+| shadcn/ui & Motion | `components.rs`, Oklab gradients, `ButtonRadius`, `ShadcnTooltip`, web cursors, GPU animations | `[x]` Done | 100% | Verified with `make check` + `make smoke` (Zinc Dark -> Zinc Light, tooltips + shortcut badges) |
 | Icons & Packaging | `scripts/generate_icons.py`, `.ico`/`.png`/`.svg`, `build.rs`, `app.rc`, `.desktop`, `Info.plist` | `[x]` Done | 100% | 7-size `.ico`, valid `Info.plist`, X11/Wayland runtime icon test passed |
 | CI/CD Release | `.github/workflows/release.yml` (Linux/Win/macOS x86_64 + ARM64) | `[x]` Done | 100% | YAML + 6-target tag-based release matrix verified (`v*` tags) |
 | Tooling & Rules | `Makefile`, `COMMIT_RULES.md`, `.githooks/`, `.pre-commit-config.yaml` | `[x]` Done | 100% | `core.hooksPath=.githooks`; `pre-commit` & `commit-msg` verified on commits |
-| End-to-End QA | `make check`, `make smoke`, live `--headless` verification | `[x]` Done | 100% | `fmt-check`, `clippy -D warnings` (0 warnings), `cargo test` (18/18 passed), `tracker-check` passed |
+| End-to-End QA | `make check`, `make smoke`, release build & `--smoke-test` | `[x]` Done | 100% | `fmt-check`, `clippy -D warnings` (0 warnings), `cargo test` (19/19 passed), debug + release `--smoke-test` passed |

@@ -4,8 +4,10 @@ use std::collections::{HashMap, VecDeque};
 use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+use std::sync::mpsc::{self, Receiver};
 use std::sync::{Arc, Mutex, RwLock};
 use std::thread::JoinHandle;
+use std::time::Duration;
 
 use anyhow::{Context, bail};
 use rand::RngCore;
@@ -332,14 +334,16 @@ pub enum ServerStatus {
 
 struct RunningHandle {
     shutdown_tx: Option<oneshot::Sender<()>>,
+    listener_dropped_rx: Option<Receiver<()>>,
+    cancel_flag: Arc<AtomicBool>,
     join_handle: Option<JoinHandle<()>>,
-    running_flag: Arc<AtomicBool>,
 }
 
 /// Owns the dedicated Tokio runtime thread running the Axum LAN streaming server.
 pub struct ServerController {
     state: Arc<ShareState>,
     status: Arc<RwLock<ServerStatus>>,
+    generation: Arc<AtomicU64>,
     running: Mutex<Option<RunningHandle>>,
 }
 
@@ -348,6 +352,7 @@ impl ServerController {
         Self {
             state,
             status: Arc::new(RwLock::new(ServerStatus::Stopped)),
+            generation: Arc::new(AtomicU64::new(0)),
             running: Mutex::new(None),
         }
     }
@@ -387,9 +392,12 @@ impl ServerController {
             Ok::<_, anyhow::Error>((listener, local_addr))
         })?;
 
+        let run_gen = self.generation.fetch_add(1, Ordering::SeqCst) + 1;
+        let generation_ref = Arc::clone(&self.generation);
         let (shutdown_tx, shutdown_rx) = oneshot::channel::<()>();
-        let running_flag = Arc::new(AtomicBool::new(true));
-        let running_flag_thread = Arc::clone(&running_flag);
+        let (listener_dropped_tx, listener_dropped_rx) = mpsc::sync_channel::<()>(1);
+        let cancel_flag = Arc::new(AtomicBool::new(false));
+        let cancel_flag_routes = Arc::clone(&cancel_flag);
         let status_ref = Arc::clone(&self.status);
         let state_ref = Arc::clone(&self.state);
 
@@ -407,55 +415,73 @@ impl ServerController {
         let join_handle = std::thread::Builder::new()
             .name("axum-server".to_string())
             .spawn(move || {
-                let router = routes::build_router(state_ref);
+                let router = routes::build_router(state_ref, cancel_flag_routes);
                 let result = runtime.block_on(async move {
-                    axum::serve(
+                    let serve = axum::serve(
                         listener,
                         router.into_make_service_with_connect_info::<SocketAddr>(),
-                    )
-                    .with_graceful_shutdown(async {
-                        let _ = shutdown_rx.await;
-                    })
-                    .await
+                    );
+                    tokio::select! {
+                        biased;
+                        _ = shutdown_rx => Ok(()),
+                        res = serve => res,
+                    }
                 });
 
-                running_flag_thread.store(false, Ordering::SeqCst);
-                let mut status_guard = status_ref.write().expect("status lock poisoned");
-                if let Err(err) = result {
-                    *status_guard = ServerStatus::Error(err.to_string());
-                } else {
-                    *status_guard = ServerStatus::Stopped;
+                // Listener & accept loop are dropped immediately above; signal stop() before shutting down runtime.
+                let _ = listener_dropped_tx.send(());
+                runtime.shutdown_background();
+
+                if generation_ref.load(Ordering::SeqCst) == run_gen {
+                    let mut status_guard = status_ref.write().expect("status lock poisoned");
+                    if let Err(err) = result {
+                        *status_guard = ServerStatus::Error(err.to_string());
+                    } else {
+                        *status_guard = ServerStatus::Stopped;
+                    }
                 }
             })
             .context("Failed to spawn Axum server thread")?;
 
         *self.running.lock().expect("running lock poisoned") = Some(RunningHandle {
             shutdown_tx: Some(shutdown_tx),
+            listener_dropped_rx: Some(listener_dropped_rx),
+            cancel_flag,
             join_handle: Some(join_handle),
-            running_flag,
         });
 
         Ok(running_status)
     }
 
-    /// Gracefully stops the running Axum server and joins its background thread.
+    /// Immediately stops the Axum server and aborts active streams without blocking the UI thread.
     pub fn stop(&self) {
+        self.generation.fetch_add(1, Ordering::SeqCst);
         let handle = self.running.lock().expect("running lock poisoned").take();
         if let Some(mut handle) = handle {
+            handle.cancel_flag.store(true, Ordering::SeqCst);
             if let Some(tx) = handle.shutdown_tx.take() {
                 let _ = tx.send(());
             }
-            if let Some(join) = handle.join_handle.take() {
-                let _ = join.join();
+            if let Some(rx) = handle.listener_dropped_rx.take() {
+                let _ = rx.recv_timeout(Duration::from_millis(80));
             }
-            handle.running_flag.store(false, Ordering::SeqCst);
+            if let Some(join) = handle.join_handle.take() {
+                // Reap thread handle asynchronously so UI never stalls on active tokio::fs tasks.
+                let _ = std::thread::Builder::new()
+                    .name("axum-reap".to_string())
+                    .spawn(move || {
+                        let _ = join.join();
+                    });
+            }
+            *self.status.write().expect("status lock poisoned") = ServerStatus::Stopped;
+            self.state.record_event(
+                "SERVER",
+                "Stopped".to_string(),
+                "Axum streaming server offline".to_string(),
+            );
+        } else {
+            *self.status.write().expect("status lock poisoned") = ServerStatus::Stopped;
         }
-        *self.status.write().expect("status lock poisoned") = ServerStatus::Stopped;
-        self.state.record_event(
-            "SERVER",
-            "Stopped".to_string(),
-            "Axum streaming server offline".to_string(),
-        );
     }
 }
 

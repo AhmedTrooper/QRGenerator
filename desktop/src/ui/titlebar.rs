@@ -7,6 +7,7 @@ use gpui::{
 };
 
 use crate::server::ServerStatus;
+use crate::ui::components::shadcn_tooltip;
 use crate::ui::responsive::LayoutMetrics;
 use crate::ui::theme::{AppThemeId, ThemePalette};
 
@@ -232,6 +233,16 @@ pub fn render_custom_titlebar<V: 'static>(
                         .on_click(cx.listener(move |this, _, window, cx| {
                             on_toggle_server(this, window, cx);
                         }))
+                        .tooltip(shadcn_tooltip(
+                            if server_online {
+                                "Stop Axum LAN server immediately"
+                            } else {
+                                "Start Axum LAN server"
+                            },
+                            None,
+                            palette,
+                            metrics,
+                        ))
                         .child(beacon_dot)
                         .child(
                             div()
@@ -295,6 +306,12 @@ pub fn render_custom_titlebar<V: 'static>(
                                         .on_click(cx.listener(move |this, _, window, cx| {
                                             on_select_theme(this, theme, window, cx);
                                         }))
+                                        .tooltip(shadcn_tooltip(
+                                            format!("Switch to {} theme", theme.name()),
+                                            Some("Ctrl+T"),
+                                            palette,
+                                            metrics,
+                                        ))
                                 }),
                         ),
                 )
@@ -324,6 +341,7 @@ pub fn render_custom_titlebar<V: 'static>(
                                 .on_click(|_, window, _| {
                                     window.minimize_window();
                                 })
+                                .tooltip(shadcn_tooltip("Minimize window", None, palette, metrics))
                                 .child("—"),
                         )
                         .child(
@@ -346,6 +364,16 @@ pub fn render_custom_titlebar<V: 'static>(
                                 .on_click(|_, window, _| {
                                     window.zoom_window();
                                 })
+                                .tooltip(shadcn_tooltip(
+                                    if is_maximized {
+                                        "Restore window size"
+                                    } else {
+                                        "Maximize window"
+                                    },
+                                    None,
+                                    palette,
+                                    metrics,
+                                ))
                                 .child(if is_maximized { "❐" } else { "□" }),
                         )
                         .child(
@@ -368,6 +396,12 @@ pub fn render_custom_titlebar<V: 'static>(
                                 .on_click(|_, window, _| {
                                     window.remove_window();
                                 })
+                                .tooltip(shadcn_tooltip(
+                                    "Close QRGenerator",
+                                    None,
+                                    palette,
+                                    metrics,
+                                ))
                                 .child("×"),
                         ),
                 ),

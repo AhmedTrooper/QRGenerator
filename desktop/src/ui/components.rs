@@ -1,5 +1,8 @@
+use std::time::Duration;
+
 use gpui::{
-    AnyElement, CursorStyle, Div, ElementId, MouseButton, Stateful, Window, div, prelude::*, px,
+    Animation, AnimationExt as _, AnyElement, AnyView, Context, CursorStyle, Div, ElementId,
+    MouseButton, Render, SharedString, Stateful, Window, div, ease_in_out, prelude::*, px,
 };
 
 use crate::ui::responsive::LayoutMetrics;
@@ -168,4 +171,78 @@ pub fn shadcn_badge(
         })
         .child(label.into())
         .into_any_element()
+}
+
+/// Native shadcn/ui-styled floating tooltip with optional keyboard shortcut badge.
+pub struct ShadcnTooltip {
+    text: SharedString,
+    shortcut: Option<&'static str>,
+    palette: ThemePalette,
+    metrics: LayoutMetrics,
+}
+
+impl Render for ShadcnTooltip {
+    fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+        let p = self.palette;
+        let m = self.metrics;
+        let radius = px((7.0 * m.scale).round());
+
+        div()
+            .id("shadcn-tooltip-surface")
+            .px(px((10.0 * m.scale).round()))
+            .py(px((5.0 * m.scale).round()))
+            .rounded(radius)
+            .bg(p.card_elevated)
+            .border_1()
+            .border_color(p.border_hover)
+            .shadow(p.card_shadow())
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap(px((6.0 * m.scale).round()))
+            .text_size(m.text_xs)
+            .font_weight(gpui::FontWeight::MEDIUM)
+            .text_color(p.text)
+            .child(self.text.clone())
+            .when_some(self.shortcut, |el, kbd| {
+                el.child(
+                    div()
+                        .px(px((5.0 * m.scale).round()))
+                        .py(px((1.5 * m.scale).round()))
+                        .rounded(px((4.0 * m.scale).round()))
+                        .bg(p.muted)
+                        .border_1()
+                        .border_color(p.border)
+                        .text_size(m.text_xs)
+                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                        .text_color(p.text_muted)
+                        .child(kbd),
+                )
+            })
+            .with_animation(
+                "tooltip-fade",
+                Animation::new(Duration::from_millis(130)).with_easing(ease_in_out),
+                |el, delta| el.opacity(0.45 + 0.55 * delta),
+            )
+    }
+}
+
+/// Builder helper passed to GPUI `.tooltip(...)` across buttons, tabs, and controls.
+pub fn shadcn_tooltip(
+    text: impl Into<SharedString>,
+    shortcut: Option<&'static str>,
+    palette: ThemePalette,
+    metrics: LayoutMetrics,
+) -> impl Fn(&mut Window, &mut gpui::App) -> AnyView + 'static {
+    let text: SharedString = text.into();
+    move |_window, cx| {
+        let text = text.clone();
+        cx.new(move |_| ShadcnTooltip {
+            text,
+            shortcut,
+            palette,
+            metrics,
+        })
+        .into()
+    }
 }
