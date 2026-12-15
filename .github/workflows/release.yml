@@ -50,6 +50,11 @@ jobs:
             target: x86_64-apple-darwin
             platform: macos
             arch: x86_64
+          - label: macOS Apple Silicon (ARM64)
+            os: macos-15
+            target: aarch64-apple-darwin
+            platform: macos
+            arch: arm64
 
     steps:
       - name: Checkout repository

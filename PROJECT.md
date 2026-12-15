@@ -28,7 +28,7 @@ Native Rust **GPUI 0.3.0** desktop utility paired with an embedded **Axum 0.8 + 
 ```text
 QRGenerator/
 ├── .github/workflows/
-│   └── release.yml            # Multi-OS release builds (Linux/Win x86+ARM, macOS Intel)
+│   └── release.yml            # Multi-OS release builds (Linux/Win/macOS x86_64 + ARM64)
 ├── .gitignore                 # Root Rust, OS, IDE, secret, and temp ignores
 ├── .pre-commit-config.yaml    # Declarative pre-commit hook definitions
 ├── .githooks/                 # Active git hooks (pre-commit + commit-msg)
@@ -79,8 +79,8 @@ make smoke          # Run GPUI native frameless window 2-frame smoke test
 
 > **Policy:** Update this section before every commit that touches `desktop/src/`, `desktop/Cargo.toml`, or `Makefile`. The `.githooks/pre-commit` hook blocks commits when code changes are staged without `PROJECT.md`.
 
-**Last Updated:** 2026-12-16 03:44 +06:00  
-**Overall Progress:** 100% (Fixed TextInput EventEmitter re-entrancy + live smoke test mutation verified)
+**Last Updated:** 2026-12-16 03:52 +06:00  
+**Overall Progress:** 100% (6-target desktop release builds incl. macOS ARM64 + EventEmitter fix verified)
 
 | Area | Deliverable | Status | Progress | Verification Notes |
 | --- | --- | --- | --- | --- |
@@ -91,6 +91,6 @@ make smoke          # Run GPUI native frameless window 2-frame smoke test
 | Native GPUI UI | `desktop/src/ui/` (Custom titlebar, 6 themes, Mobile-8K layout, QR canvas, TextInput) | `[x]` Done | 100% | Unit tests + `make smoke` 2-frame render verified |
 | shadcn/ui & Motion | `components.rs`, Oklab gradients, `ButtonRadius`, web cursors, GPU animations | `[x]` Done | 100% | Verified with `make check` + `make smoke` (Zinc Dark -> Zinc Light, `PointingHand`/`OpenHand`/`ClosedHand`/`IBeam`/`OperationNotAllowed`) |
 | Icons & Packaging | `scripts/generate_icons.py`, `.ico`/`.png`/`.svg`, `build.rs`, `app.rc`, `.desktop`, `Info.plist` | `[x]` Done | 100% | 7-size `.ico`, valid `Info.plist`, X11/Wayland runtime icon test passed |
-| CI/CD Release | `.github/workflows/release.yml` (Linux/Win x86+ARM, macOS Intel only) | `[x]` Done | 100% | YAML + 5-target matrix verified (Apple Silicon excluded as requested) |
+| CI/CD Release | `.github/workflows/release.yml` (Linux/Win/macOS x86_64 + ARM64) | `[x]` Done | 100% | YAML + 6-target tag-based release matrix verified (`v*` tags) |
 | Tooling & Rules | `Makefile`, `COMMIT_RULES.md`, `.githooks/`, `.pre-commit-config.yaml` | `[x]` Done | 100% | `core.hooksPath=.githooks`; `pre-commit` & `commit-msg` verified on commits |
 | End-to-End QA | `make check`, `make smoke`, live `--headless` verification | `[x]` Done | 100% | `fmt-check`, `clippy -D warnings` (0 warnings), `cargo test` (16/16 passed), `tracker-check` passed |

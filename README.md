@@ -21,6 +21,7 @@ Tagging `v*` (or running `Release Desktop Builds` via `workflow_dispatch`) build
 | Windows | x86_64 | `x86_64-pc-windows-msvc` | `.zip` (embedded `.ico` + `VS_VERSION_INFO`) |
 | Windows | ARM64 | `aarch64-pc-windows-msvc` | `.zip` (embedded `.ico` + `VS_VERSION_INFO`) |
 | macOS | Intel x86_64 | `x86_64-apple-darwin` | `.dmg` (`QRGenerator.app` + `AppIcon.icns`) |
+| macOS | Apple Silicon ARM64 | `aarch64-apple-darwin` | `.dmg` (`QRGenerator.app` + `AppIcon.icns`) |
 
 ## Quickstart
 
