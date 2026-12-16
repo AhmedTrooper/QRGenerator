@@ -5,6 +5,7 @@ use gpui::{
     MouseButton, Render, SharedString, Stateful, Window, div, ease_in_out, prelude::*, px,
 };
 
+use crate::ui::icons::{LucideIcon, lucide_icon};
 use crate::ui::responsive::LayoutMetrics;
 use crate::ui::theme::{ButtonRadius, ThemePalette};
 
@@ -25,48 +26,13 @@ pub enum ButtonSize {
     Default,
 }
 
-/// Renders a shadcn/ui-styled interactive button with proper web-like cursor,
-/// disabled state (`not-allowed`), hover elevation, active press feedback, and shadow.
-#[allow(clippy::too_many_arguments)]
-pub fn shadcn_button(
-    id: impl Into<ElementId>,
-    label: impl Into<String>,
+fn apply_button_style(
+    mut el: Stateful<Div>,
     variant: ButtonVariant,
-    size: ButtonSize,
-    radius: ButtonRadius,
     disabled: bool,
     palette: ThemePalette,
-    metrics: LayoutMetrics,
     on_click: impl Fn(&gpui::ClickEvent, &mut Window, &mut gpui::App) + 'static,
 ) -> Stateful<Div> {
-    let height = match size {
-        ButtonSize::Sm => px((28.0 * metrics.scale).round()),
-        ButtonSize::Default => metrics.button_height,
-    };
-    let pad_x = match size {
-        ButtonSize::Sm => px((10.0 * metrics.scale).round()),
-        ButtonSize::Default => px((14.0 * metrics.scale).round()),
-    };
-    let text_size = match size {
-        ButtonSize::Sm => metrics.text_xs,
-        ButtonSize::Default => metrics.text_sm,
-    };
-    let corner = radius.button_px(metrics.scale);
-
-    let mut el = div()
-        .id(id)
-        .h(height)
-        .px(pad_x)
-        .rounded(corner)
-        .flex()
-        .flex_row()
-        .items_center()
-        .justify_center()
-        .gap(px((6.0 * metrics.scale).round()))
-        .text_size(text_size)
-        .font_weight(gpui::FontWeight::MEDIUM)
-        .child(label.into());
-
     el = match variant {
         ButtonVariant::Primary => el
             .bg(palette.primary_gradient())
@@ -126,6 +92,104 @@ pub fn shadcn_button(
         ButtonVariant::Ghost => el.hover(|s| s.bg(palette.muted).text_color(palette.text)),
         ButtonVariant::Destructive => el.hover(|s| s.opacity(0.90)),
     }
+}
+
+/// Renders a square shadcn/ui icon button; pair with a tooltip for its label.
+#[allow(clippy::too_many_arguments)]
+pub fn shadcn_icon_button(
+    id: impl Into<ElementId>,
+    icon: LucideIcon,
+    variant: ButtonVariant,
+    size: ButtonSize,
+    radius: ButtonRadius,
+    disabled: bool,
+    palette: ThemePalette,
+    metrics: LayoutMetrics,
+    on_click: impl Fn(&gpui::ClickEvent, &mut Window, &mut gpui::App) + 'static,
+) -> Stateful<Div> {
+    let height = match size {
+        ButtonSize::Sm => px((28.0 * metrics.scale).round()),
+        ButtonSize::Default => metrics.button_height,
+    };
+    let icon_size = match size {
+        ButtonSize::Sm => px((14.0 * metrics.scale).round()),
+        ButtonSize::Default => px((16.0 * metrics.scale).round()),
+    };
+    let corner = radius.button_px(metrics.scale);
+    let icon_color = match variant {
+        ButtonVariant::Primary => palette.primary_fg,
+        ButtonVariant::Secondary => palette.secondary_fg,
+        ButtonVariant::Outline | ButtonVariant::Ghost => palette.text,
+        ButtonVariant::Destructive => palette.danger_fg,
+    };
+
+    let el = div()
+        .id(id)
+        .w(height)
+        .h(height)
+        .rounded(corner)
+        .flex()
+        .items_center()
+        .justify_center()
+        .child(lucide_icon(icon, icon_size, icon_color));
+
+    apply_button_style(el, variant, disabled, palette, on_click)
+}
+
+/// Renders a shadcn/ui button with a leading Lucide icon and text label.
+#[allow(clippy::too_many_arguments)]
+pub fn shadcn_icon_label_button(
+    id: impl Into<ElementId>,
+    icon: LucideIcon,
+    label: impl Into<String>,
+    variant: ButtonVariant,
+    size: ButtonSize,
+    radius: ButtonRadius,
+    disabled: bool,
+    palette: ThemePalette,
+    metrics: LayoutMetrics,
+    on_click: impl Fn(&gpui::ClickEvent, &mut Window, &mut gpui::App) + 'static,
+) -> Stateful<Div> {
+    let height = match size {
+        ButtonSize::Sm => px((28.0 * metrics.scale).round()),
+        ButtonSize::Default => metrics.button_height,
+    };
+    let pad_x = match size {
+        ButtonSize::Sm => px((10.0 * metrics.scale).round()),
+        ButtonSize::Default => px((14.0 * metrics.scale).round()),
+    };
+    let text_size = match size {
+        ButtonSize::Sm => metrics.text_xs,
+        ButtonSize::Default => metrics.text_sm,
+    };
+    let icon_size = match size {
+        ButtonSize::Sm => px((14.0 * metrics.scale).round()),
+        ButtonSize::Default => px((16.0 * metrics.scale).round()),
+    };
+    let corner = radius.button_px(metrics.scale);
+    let icon_color = match variant {
+        ButtonVariant::Primary => palette.primary_fg,
+        ButtonVariant::Secondary => palette.secondary_fg,
+        ButtonVariant::Outline | ButtonVariant::Ghost => palette.text,
+        ButtonVariant::Destructive => palette.danger_fg,
+    };
+
+    let el = div()
+        .id(id)
+        .h(height)
+        .px(pad_x)
+        .rounded(corner)
+        .flex()
+        .flex_row()
+        .items_center()
+        .justify_center()
+        .gap(px((6.0 * metrics.scale).round()))
+        .text_size(text_size)
+        .font_weight(gpui::FontWeight::MEDIUM)
+        .child(lucide_icon(icon, icon_size, icon_color))
+        .child(label.into());
+
+    apply_button_style(el, variant, disabled, palette, on_click)
 }
 
 /// Elevated shadcn/ui Card container with crisp border and drop shadow.

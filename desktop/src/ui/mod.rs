@@ -1,4 +1,5 @@
 pub mod components;
+pub mod icons;
 pub mod qr_canvas;
 pub mod responsive;
 pub mod text_input;
@@ -20,8 +21,10 @@ use crate::network;
 use crate::qr::{QrEcLevel, QrMatrix};
 use crate::server::{ServerController, ServerStatus, ShareState, SharedFileSnapshot};
 use crate::ui::components::{
-    ButtonSize, ButtonVariant, shadcn_badge, shadcn_button, shadcn_card, shadcn_tooltip,
+    ButtonSize, ButtonVariant, shadcn_badge, shadcn_card, shadcn_icon_button,
+    shadcn_icon_label_button, shadcn_tooltip,
 };
+use crate::ui::icons::{LucideIcon, lucide_icon};
 use crate::ui::qr_canvas::render_qr_canvas;
 use crate::ui::responsive::LayoutMetrics;
 use crate::ui::text_input::{TextInput, TextInputEvent};
@@ -484,14 +487,14 @@ impl QrBridgeApp {
                     .gap(px((4.0 * metrics.scale).round()))
                     .child(self.mode_tab_button(
                         "tab-link",
-                        "Link & Text QR",
+                        LucideIcon::Link2,
                         AppTab::LinkAndText,
                         metrics,
                         cx,
                     ))
                     .child(self.mode_tab_button(
                         "tab-files",
-                        "File Stream (Axum)",
+                        LucideIcon::Radio,
                         AppTab::FileStream,
                         metrics,
                         cx,
@@ -505,7 +508,7 @@ impl QrBridgeApp {
     fn mode_tab_button(
         &self,
         id: &'static str,
-        label: &'static str,
+        icon: LucideIcon,
         tab: AppTab,
         metrics: LayoutMetrics,
         cx: &mut Context<Self>,
@@ -533,12 +536,6 @@ impl QrBridgeApp {
                     .border_color(p.border)
                     .shadow(p.button_shadow())
             })
-            .text_size(metrics.text_sm)
-            .font_weight(if active {
-                gpui::FontWeight::SEMIBOLD
-            } else {
-                gpui::FontWeight::MEDIUM
-            })
             .text_color(if active { p.text } else { p.text_muted })
             .hover(|s| {
                 if active {
@@ -553,14 +550,18 @@ impl QrBridgeApp {
             }))
             .tooltip(shadcn_tooltip(
                 match tab {
-                    AppTab::LinkAndText => "Generate QR codes for URLs and plain text",
-                    AppTab::FileStream => "Share and stream local files to mobile over Wi-Fi",
+                    AppTab::LinkAndText => "Link & Text QR — generate QR codes for URLs and text",
+                    AppTab::FileStream => "File Stream (Axum) — share local files over Wi-Fi",
                 },
                 None,
                 p,
                 metrics,
             ))
-            .child(label)
+            .child(lucide_icon(
+                icon,
+                px((17.0 * metrics.scale).round()),
+                if active { p.text } else { p.text_muted },
+            ))
             .into_any_element()
     }
 
@@ -618,9 +619,9 @@ impl QrBridgeApp {
                     .flex_wrap()
                     .gap(px((8.0 * metrics.scale).round()))
                     .child(
-                        shadcn_button(
+                        shadcn_icon_button(
                             "btn-paste",
-                            "Paste Clipboard",
+                            LucideIcon::ClipboardPaste,
                             ButtonVariant::Secondary,
                             ButtonSize::Default,
                             r,
@@ -630,16 +631,16 @@ impl QrBridgeApp {
                             cx.listener(|this, _, _, cx| this.paste_from_clipboard(cx)),
                         )
                         .tooltip(shadcn_tooltip(
-                            "Replace input with clipboard text",
+                            "Paste clipboard — replace input with clipboard text",
                             None,
                             p,
                             metrics,
                         )),
                     )
                     .child(
-                        shadcn_button(
+                        shadcn_icon_button(
                             "btn-clear",
-                            "Clear",
+                            LucideIcon::X,
                             ButtonVariant::Ghost,
                             ButtonSize::Default,
                             r,
@@ -663,9 +664,9 @@ impl QrBridgeApp {
                         )),
                     )
                     .child(
-                        shadcn_button(
+                        shadcn_icon_button(
                             "btn-export-svg",
-                            "Export SVG",
+                            LucideIcon::Download,
                             ButtonVariant::Outline,
                             ButtonSize::Default,
                             r,
@@ -678,7 +679,7 @@ impl QrBridgeApp {
                             if !has_qr {
                                 "Generate a QR code first"
                             } else {
-                                "Export crisp vector QR code as .svg"
+                                "Export SVG — save crisp vector QR code as .svg"
                             },
                             None,
                             p,
@@ -715,9 +716,9 @@ impl QrBridgeApp {
                                     .flex_row()
                                     .gap(px(6.0))
                                     .child(
-                                        shadcn_button(
+                                        shadcn_icon_button(
                                             "delivery-direct",
-                                            "Direct QR",
+                                            LucideIcon::QrCode,
                                             if self.delivery_mode == TextDeliveryMode::DirectQr {
                                                 ButtonVariant::Primary
                                             } else {
@@ -734,16 +735,16 @@ impl QrBridgeApp {
                                             }),
                                         )
                                         .tooltip(shadcn_tooltip(
-                                            "Encode text directly inside the QR code (works offline)",
+                                            "Direct QR — encode text directly inside the QR code (works offline)",
                                             None,
                                             p,
                                             metrics,
                                         )),
                                     )
                                     .child(
-                                        shadcn_button(
+                                        shadcn_icon_button(
                                             "delivery-lan",
-                                            "Axum /t/ Stream",
+                                            LucideIcon::Radio,
                                             if self.delivery_mode == TextDeliveryMode::LanPlainText {
                                                 ButtonVariant::Primary
                                             } else {
@@ -763,7 +764,7 @@ impl QrBridgeApp {
                                             }),
                                         )
                                         .tooltip(shadcn_tooltip(
-                                            "Host long text at HTTP /t/{token} for a compact QR",
+                                            "Axum /t/ Stream — host long text at HTTP /t/{token} for a compact QR",
                                             None,
                                             p,
                                             metrics,
@@ -976,13 +977,9 @@ impl QrBridgeApp {
                                     .flex_wrap()
                                     .gap(px(6.0))
                                     .child(
-                                        shadcn_button(
+                                        shadcn_icon_button(
                                             "btn-toggle-server",
-                                            if server_running {
-                                                "Stop Server"
-                                            } else {
-                                                "Start Server"
-                                            },
+                                            LucideIcon::Power,
                                             if server_running {
                                                 ButtonVariant::Destructive
                                             } else {
@@ -997,9 +994,9 @@ impl QrBridgeApp {
                                         )
                                         .tooltip(shadcn_tooltip(
                                             if server_running {
-                                                "Stop Axum server immediately (aborts active downloads)"
+                                                "Stop Server — stop Axum immediately (aborts active downloads)"
                                             } else {
-                                                "Start Axum HTTP file server on LAN"
+                                                "Start Server — start Axum HTTP file server on LAN"
                                             },
                                             None,
                                             p,
@@ -1007,9 +1004,9 @@ impl QrBridgeApp {
                                         )),
                                     )
                                     .child(
-                                        shadcn_button(
+                                        shadcn_icon_button(
                                             "btn-cycle-ip",
-                                            format!("IP: {active_ip}"),
+                                            LucideIcon::Wifi,
                                             ButtonVariant::Outline,
                                             ButtonSize::Sm,
                                             r,
@@ -1019,7 +1016,9 @@ impl QrBridgeApp {
                                             cx.listener(|this, _, _, cx| this.cycle_lan_ip(cx)),
                                         )
                                         .tooltip(shadcn_tooltip(
-                                            "Switch active LAN network interface IP",
+                                            format!(
+                                                "Switch active LAN interface (current IP: {active_ip})"
+                                            ),
                                             None,
                                             p,
                                             metrics,
@@ -1035,21 +1034,27 @@ impl QrBridgeApp {
                             .flex_wrap()
                             .gap(px(8.0))
                             .child(stat_chip(
-                                "Active Streams",
+                                "stat-active-streams",
+                                LucideIcon::Radio,
+                                "Active Streams — files currently streaming to devices",
                                 &stats.active_streams.to_string(),
                                 p,
                                 metrics,
                                 r,
                             ))
                             .child(stat_chip(
-                                "Downloads",
+                                "stat-downloads",
+                                LucideIcon::Download,
+                                "Downloads — completed file fetches",
                                 &stats.total_downloads.to_string(),
                                 p,
                                 metrics,
                                 r,
                             ))
                             .child(stat_chip(
-                                "Streamed",
+                                "stat-streamed",
+                                LucideIcon::UploadCloud,
+                                "Streamed — total bytes sent over Axum LAN",
                                 &network::format_bytes(stats.total_bytes_streamed),
                                 p,
                                 metrics,
@@ -1097,12 +1102,12 @@ impl QrBridgeApp {
                                     .flex_row()
                                     .gap(px(6.0))
                                     .child(
-                                        shadcn_button(
+                                        shadcn_icon_button(
                                             "btn-default-disp",
                                             if self.default_force_download {
-                                                "Default: Download"
+                                                LucideIcon::Download
                                             } else {
-                                                "Default: Stream"
+                                                LucideIcon::Play
                                             },
                                             ButtonVariant::Outline,
                                             ButtonSize::Sm,
@@ -1118,9 +1123,9 @@ impl QrBridgeApp {
                                         )
                                         .tooltip(shadcn_tooltip(
                                             if self.default_force_download {
-                                                "New files download directly to phone (?download=1)"
+                                                "Default: Download — new files download directly to phone (?download=1); click to switch to inline stream"
                                             } else {
-                                                "New files open inline for media streaming"
+                                                "Default: Stream — new files open inline for media streaming; click to switch to download"
                                             },
                                             None,
                                             p,
@@ -1128,9 +1133,9 @@ impl QrBridgeApp {
                                         )),
                                     )
                                     .child(
-                                        shadcn_button(
+                                        shadcn_icon_button(
                                             "btn-paste-paths",
-                                            "Paste Path",
+                                            LucideIcon::ClipboardPaste,
                                             ButtonVariant::Secondary,
                                             ButtonSize::Sm,
                                             r,
@@ -1142,16 +1147,16 @@ impl QrBridgeApp {
                                             }),
                                         )
                                         .tooltip(shadcn_tooltip(
-                                            "Share copied file paths or file:// URIs from clipboard",
+                                            "Paste Path — share copied file paths or file:// URIs from clipboard",
                                             None,
                                             p,
                                             metrics,
                                         )),
                                     )
                                     .child(
-                                        shadcn_button(
+                                        shadcn_icon_button(
                                             "btn-add-files",
-                                            "+ Add Files",
+                                            LucideIcon::FilePlus,
                                             ButtonVariant::Primary,
                                             ButtonSize::Sm,
                                             r,
@@ -1161,7 +1166,7 @@ impl QrBridgeApp {
                                             cx.listener(|this, _, _, cx| this.open_file_picker(cx)),
                                         )
                                         .tooltip(shadcn_tooltip(
-                                            "Browse and select local files to share",
+                                            "Add Files — browse and select local files to share",
                                             None,
                                             p,
                                             metrics,
@@ -1195,13 +1200,18 @@ impl QrBridgeApp {
                             .active(|s| s.opacity(0.84))
                             .on_click(cx.listener(|this, _, _, cx| this.open_file_picker(cx)))
                             .tooltip(shadcn_tooltip(
-                                "Click to browse files, or drag & drop files/folders anywhere",
+                                "Drop files or folders anywhere in this window, paste paths, or click to pick files",
                                 None,
                                 p,
                                 metrics,
                             ))
                             .child(
-                                "Drop files or folders anywhere in this window, paste paths, or click to pick files",
+                                lucide_icon(
+                                    LucideIcon::UploadCloud,
+                                    px((24.0 * metrics.scale).round()),
+                                    p.text_muted,
+                                )
+                                .hover(|s| s.text_color(p.text)),
                             ),
                     )
                     .child(self.render_files_list(&files, &active_ip, port, metrics, cx)),
@@ -1353,7 +1363,11 @@ impl QrBridgeApp {
                                     .gap(px(4.0))
                                     .child(small_badge_btn(
                                         ("file-disp", idx),
-                                        if file.force_download { "DL" } else { "Stream" },
+                                        if file.force_download {
+                                            LucideIcon::Download
+                                        } else {
+                                            LucideIcon::Play
+                                        },
                                         if file.force_download {
                                             "Direct download mode — click to switch to inline stream"
                                         } else {
@@ -1369,7 +1383,7 @@ impl QrBridgeApp {
                                     ))
                                     .child(small_badge_btn(
                                         ("file-copy", idx),
-                                        "Copy",
+                                        LucideIcon::Copy,
                                         "Copy file download URL to clipboard",
                                         p,
                                         metrics,
@@ -1389,14 +1403,12 @@ impl QrBridgeApp {
                                         div()
                                             .id(("file-revoke", idx))
                                             .cursor_pointer()
-                                            .px(px((8.0 * metrics.scale).round()))
-                                            .py(px((3.0 * metrics.scale).round()))
+                                            .px(px((6.0 * metrics.scale).round()))
+                                            .py(px((4.0 * metrics.scale).round()))
                                             .rounded(r.button_px(metrics.scale))
                                             .bg(p.danger_soft())
                                             .border_1()
                                             .border_color(p.danger)
-                                            .text_size(metrics.text_xs)
-                                            .font_weight(gpui::FontWeight::BOLD)
                                             .text_color(p.danger)
                                             .hover(|s| s.bg(p.danger).text_color(p.danger_fg))
                                             .active(|s| s.opacity(0.80))
@@ -1418,7 +1430,14 @@ impl QrBridgeApp {
                                                 p,
                                                 metrics,
                                             ))
-                                            .child("×"),
+                                            .child(
+                                                lucide_icon(
+                                                    LucideIcon::Trash2,
+                                                    px((13.0 * metrics.scale).round()),
+                                                    p.danger,
+                                                )
+                                                .hover(|s| s.text_color(p.danger_fg)),
+                                            ),
                                     ),
                             ),
                     )
@@ -1553,10 +1572,13 @@ impl QrBridgeApp {
                     })
                     .when(!has_target, |el| el.cursor(CursorStyle::Arrow))
                     .flex()
-                    .flex_col()
-                    .gap(px(3.0))
+                    .flex_row()
+                    .items_center()
+                    .gap(px(8.0))
                     .child(
                         div()
+                            .flex_1()
+                            .min_w(px(0.0))
                             .text_size(metrics.text_xs)
                             .text_color(if has_target { p.text } else { p.text_muted })
                             .child(if !has_target {
@@ -1567,12 +1589,11 @@ impl QrBridgeApp {
                             }),
                     )
                     .when(has_target, |el| {
-                        el.child(
-                            div()
-                                .text_size(metrics.text_xs)
-                                .text_color(p.text_muted)
-                                .child("Click to copy target"),
-                        )
+                        el.child(lucide_icon(
+                            LucideIcon::Copy,
+                            px((13.0 * metrics.scale).round()),
+                            p.text_muted,
+                        ))
                     }),
             )
             .child(
@@ -1583,8 +1604,9 @@ impl QrBridgeApp {
                     .flex_wrap()
                     .gap(px(8.0))
                     .child(
-                        shadcn_button(
+                        shadcn_icon_label_button(
                             "btn-copy-qr-target",
+                            LucideIcon::Copy,
                             "Copy Target",
                             ButtonVariant::Primary,
                             ButtonSize::Default,
@@ -1607,9 +1629,9 @@ impl QrBridgeApp {
                         )),
                     )
                     .child(
-                        shadcn_button(
+                        shadcn_icon_button(
                             "btn-radius-cycle",
-                            r.label(),
+                            LucideIcon::Squircle,
                             ButtonVariant::Outline,
                             ButtonSize::Default,
                             r,
@@ -1622,16 +1644,19 @@ impl QrBridgeApp {
                             }),
                         )
                         .tooltip(shadcn_tooltip(
-                            "Cycle corner roundness (Soft / Rounded / Pill)",
+                            format!(
+                                "{} — click to cycle corner roundness (Soft / Rounded / Pill)",
+                                r.label()
+                            ),
                             None,
                             p,
                             metrics,
                         )),
                     )
                     .child(
-                        shadcn_button(
+                        shadcn_icon_button(
                             "btn-theme-next",
-                            self.theme.name(),
+                            LucideIcon::Palette,
                             ButtonVariant::Secondary,
                             ButtonSize::Default,
                             r,
@@ -1644,7 +1669,10 @@ impl QrBridgeApp {
                             }),
                         )
                         .tooltip(shadcn_tooltip(
-                            "Cycle color theme (Dark → Light)",
+                            format!(
+                                "Theme: {} — click to cycle color theme (Dark → Light)",
+                                self.theme.name()
+                            ),
                             Some("Ctrl+T"),
                             p,
                             metrics,
@@ -1765,7 +1793,15 @@ impl Render for QrBridgeApp {
                             palette.success
                         })
                         .child(msg)
-                        .child(div().font_weight(gpui::FontWeight::BOLD).child("×"))
+                        .child(lucide_icon(
+                            LucideIcon::X,
+                            px((13.0 * metrics.scale).round()),
+                            if is_err {
+                                palette.danger
+                            } else {
+                                palette.success
+                            },
+                        ))
                         .with_animation(
                             ElementId::NamedInteger(
                                 SharedString::from("toast-enter"),
@@ -1796,7 +1832,7 @@ impl Render for QrBridgeApp {
 
 fn small_badge_btn(
     id: (&'static str, usize),
-    label: &'static str,
+    icon: LucideIcon,
     tooltip_text: &'static str,
     palette: ThemePalette,
     metrics: LayoutMetrics,
@@ -1806,15 +1842,13 @@ fn small_badge_btn(
     div()
         .id(id)
         .cursor_pointer()
-        .px(px((8.0 * metrics.scale).round()))
-        .py(px((3.0 * metrics.scale).round()))
+        .px(px((6.0 * metrics.scale).round()))
+        .py(px((4.0 * metrics.scale).round()))
         .rounded(radius.button_px(metrics.scale))
         .bg(palette.card)
         .border_1()
         .border_color(palette.border)
         .shadow(palette.button_shadow())
-        .text_size(metrics.text_xs)
-        .font_weight(gpui::FontWeight::MEDIUM)
         .text_color(palette.text)
         .hover(|s| {
             s.bg(palette.secondary_hover)
@@ -1826,34 +1860,41 @@ fn small_badge_btn(
         })
         .on_click(on_click)
         .tooltip(shadcn_tooltip(tooltip_text, None, palette, metrics))
-        .child(label)
+        .child(lucide_icon(
+            icon,
+            px((13.0 * metrics.scale).round()),
+            palette.text,
+        ))
         .into_any_element()
 }
 
 fn stat_chip(
-    label: &'static str,
+    id: &'static str,
+    icon: LucideIcon,
+    tooltip_text: &'static str,
     value: &str,
     palette: ThemePalette,
     metrics: LayoutMetrics,
     radius: ButtonRadius,
 ) -> AnyElement {
     div()
+        .id(id)
         .px(px((10.0 * metrics.scale).round()))
         .py(px((6.0 * metrics.scale).round()))
         .rounded(radius.button_px(metrics.scale))
         .bg(palette.muted)
         .border_1()
         .border_color(palette.border)
+        .text_color(palette.text_muted)
         .flex()
         .flex_row()
         .items_center()
         .gap(px(6.0))
-        .child(
-            div()
-                .text_size(metrics.text_xs)
-                .text_color(palette.text_muted)
-                .child(label),
-        )
+        .child(lucide_icon(
+            icon,
+            px((13.0 * metrics.scale).round()),
+            palette.text_muted,
+        ))
         .child(
             div()
                 .text_size(metrics.text_xs)
@@ -1861,5 +1902,6 @@ fn stat_chip(
                 .text_color(palette.text)
                 .child(value.to_string()),
         )
+        .tooltip(shadcn_tooltip(tooltip_text, None, palette, metrics))
         .into_any_element()
 }

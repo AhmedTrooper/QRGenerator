@@ -8,6 +8,7 @@ use gpui::{
 
 use crate::server::ServerStatus;
 use crate::ui::components::shadcn_tooltip;
+use crate::ui::icons::{LucideIcon, lucide_icon};
 use crate::ui::responsive::LayoutMetrics;
 use crate::ui::theme::{AppThemeId, ThemePalette};
 
@@ -105,16 +106,26 @@ pub fn render_custom_titlebar<V: 'static>(
     on_toggle_server: impl Fn(&mut V, &mut Window, &mut Context<V>) + Copy + 'static,
 ) -> AnyElement {
     let is_maximized = window.is_maximized();
-    let (server_label, server_online) = match server_status {
-        ServerStatus::Running { port, .. } => (format!("Axum :{port}"), true),
-        ServerStatus::Stopped => ("Axum Off".to_string(), false),
-        ServerStatus::Error(_) => ("Axum Err".to_string(), false),
+    let (server_tooltip, server_online) = match server_status {
+        ServerStatus::Running { port, .. } => (
+            format!("Axum LAN server live on :{port} — click to stop"),
+            true,
+        ),
+        ServerStatus::Stopped => (
+            "Axum LAN server offline — click to start".to_string(),
+            false,
+        ),
+        ServerStatus::Error(_) => (
+            "Axum server error — click to start / restart".to_string(),
+            false,
+        ),
     };
 
     let swatch_size = px((15.0 * metrics.scale).round().clamp(13.0, 26.0));
     let btn_w = px((32.0 * metrics.scale).round());
     let btn_h = px((26.0 * metrics.scale).round());
     let dot_sz = px((7.0 * metrics.scale).round());
+    let window_icon_size = px((14.0 * metrics.scale).round().clamp(12.0, 28.0));
 
     let beacon_dot: AnyElement = if server_online {
         div()
@@ -218,6 +229,11 @@ pub fn render_custom_titlebar<V: 'static>(
                         .flex_row()
                         .items_center()
                         .gap(px(6.0))
+                        .text_color(if server_online {
+                            palette.success
+                        } else {
+                            palette.text_muted
+                        })
                         .hover(|s| {
                             if server_online {
                                 s.opacity(0.88)
@@ -233,28 +249,17 @@ pub fn render_custom_titlebar<V: 'static>(
                         .on_click(cx.listener(move |this, _, window, cx| {
                             on_toggle_server(this, window, cx);
                         }))
-                        .tooltip(shadcn_tooltip(
-                            if server_online {
-                                "Stop Axum LAN server immediately"
-                            } else {
-                                "Start Axum LAN server"
-                            },
-                            None,
-                            palette,
-                            metrics,
-                        ))
+                        .tooltip(shadcn_tooltip(server_tooltip, None, palette, metrics))
                         .child(beacon_dot)
-                        .child(
-                            div()
-                                .text_size(metrics.text_xs)
-                                .font_weight(gpui::FontWeight::SEMIBOLD)
-                                .text_color(if server_online {
-                                    palette.success
-                                } else {
-                                    palette.text_muted
-                                })
-                                .child(server_label),
-                        ),
+                        .child(lucide_icon(
+                            LucideIcon::Power,
+                            px((13.0 * metrics.scale).round().clamp(12.0, 24.0)),
+                            if server_online {
+                                palette.success
+                            } else {
+                                palette.text_muted
+                            },
+                        )),
                 ),
         )
         // Center drag spacer
@@ -331,7 +336,6 @@ pub fn render_custom_titlebar<V: 'static>(
                                 .flex()
                                 .items_center()
                                 .justify_center()
-                                .text_size(metrics.text_sm)
                                 .text_color(palette.text_muted)
                                 .hover(|s| s.bg(palette.muted).text_color(palette.text))
                                 .active(|s| s.opacity(0.75))
@@ -342,7 +346,14 @@ pub fn render_custom_titlebar<V: 'static>(
                                     window.minimize_window();
                                 })
                                 .tooltip(shadcn_tooltip("Minimize window", None, palette, metrics))
-                                .child("—"),
+                                .child(
+                                    lucide_icon(
+                                        LucideIcon::Minus,
+                                        window_icon_size,
+                                        palette.text_muted,
+                                    )
+                                    .hover(|s| s.text_color(palette.text)),
+                                ),
                         )
                         .child(
                             div()
@@ -354,7 +365,6 @@ pub fn render_custom_titlebar<V: 'static>(
                                 .flex()
                                 .items_center()
                                 .justify_center()
-                                .text_size(metrics.text_sm)
                                 .text_color(palette.text_muted)
                                 .hover(|s| s.bg(palette.muted).text_color(palette.text))
                                 .active(|s| s.opacity(0.75))
@@ -374,7 +384,18 @@ pub fn render_custom_titlebar<V: 'static>(
                                     palette,
                                     metrics,
                                 ))
-                                .child(if is_maximized { "❐" } else { "□" }),
+                                .child(
+                                    lucide_icon(
+                                        if is_maximized {
+                                            LucideIcon::Minimize2
+                                        } else {
+                                            LucideIcon::Maximize2
+                                        },
+                                        window_icon_size,
+                                        palette.text_muted,
+                                    )
+                                    .hover(|s| s.text_color(palette.text)),
+                                ),
                         )
                         .child(
                             div()
@@ -386,7 +407,6 @@ pub fn render_custom_titlebar<V: 'static>(
                                 .flex()
                                 .items_center()
                                 .justify_center()
-                                .text_size(metrics.text_base)
                                 .text_color(palette.text_muted)
                                 .hover(|s| s.bg(palette.danger).text_color(palette.danger_fg))
                                 .active(|s| s.opacity(0.80))
@@ -402,7 +422,14 @@ pub fn render_custom_titlebar<V: 'static>(
                                     palette,
                                     metrics,
                                 ))
-                                .child("×"),
+                                .child(
+                                    lucide_icon(
+                                        LucideIcon::X,
+                                        px((15.0 * metrics.scale).round().clamp(13.0, 30.0)),
+                                        palette.text_muted,
+                                    )
+                                    .hover(|s| s.text_color(palette.danger_fg)),
+                                ),
                         ),
                 ),
         )
@@ -411,7 +438,6 @@ pub fn render_custom_titlebar<V: 'static>(
 
 fn render_brand_emblem(palette: ThemePalette, scale: f32) -> AnyElement {
     let box_sz = px((20.0 * scale).round());
-    let cell = px((5.0 * scale).round());
 
     div()
         .w(box_sz)
@@ -420,39 +446,15 @@ fn render_brand_emblem(palette: ThemePalette, scale: f32) -> AnyElement {
         .bg(palette.primary_gradient())
         .border_1()
         .border_color(palette.border)
+        .text_color(palette.primary_fg)
         .flex()
-        .flex_col()
         .items_center()
         .justify_center()
-        .gap(px((2.0 * scale).round()))
-        .child(
-            div()
-                .flex()
-                .flex_row()
-                .gap(px((2.0 * scale).round()))
-                .child(div().w(cell).h(cell).rounded(px(1.5)).bg(palette.accent))
-                .child(
-                    div()
-                        .w(cell)
-                        .h(cell)
-                        .rounded(px(1.5))
-                        .bg(palette.primary_fg),
-                ),
-        )
-        .child(
-            div()
-                .flex()
-                .flex_row()
-                .gap(px((2.0 * scale).round()))
-                .child(
-                    div()
-                        .w(cell)
-                        .h(cell)
-                        .rounded(px(1.5))
-                        .bg(palette.primary_fg),
-                )
-                .child(div().w(cell).h(cell).rounded(px(1.5)).bg(palette.accent)),
-        )
+        .child(lucide_icon(
+            LucideIcon::QrCode,
+            px((14.0 * scale).round()),
+            palette.primary_fg,
+        ))
         .into_any_element()
 }
 

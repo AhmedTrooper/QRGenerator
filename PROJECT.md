@@ -41,7 +41,9 @@ QRGenerator/
 └── desktop/
     ├── Cargo.toml             # gpui 0.3.0, gpui_platform 0.3.0, axum 0.8, tokio, qrcode
     ├── build.rs               # Windows icon & version resource compiler
-    ├── assets/icons/          # .svg, 1024/512/256 .png, multi-size .ico
+    ├── assets/
+    │   ├── icons/             # .svg, 1024/512/256 .png, multi-size .ico
+    │   └── lucide/            # Embedded Lucide icon SVGs + ISC/MIT license
     ├── packaging/             # Linux .desktop + install.sh, macOS Info.plist
     ├── resources/windows/     # app.rc (1 ICON + VS_VERSION_INFO)
     └── src/
@@ -54,6 +56,7 @@ QRGenerator/
         └── ui/
             ├── mod.rs         # QrBridgeApp view, tabs, motion animations & desktop controls
             ├── components.rs  # shadcn/ui Button variants, Cards, Badges & web cursors
+            ├── icons.rs       # Embedded Lucide SVG icons tinted via gpui::svg()
             ├── titlebar.rs    # Custom frameless titlebar, hand drag & live beacon
             ├── theme.rs       # 6 shadcn Zinc->Light Oklab gradient themes & ButtonRadius
             ├── responsive.rs  # Mobile -> Tablet -> PC -> 2K -> 4K -> 8K metrics
@@ -79,8 +82,8 @@ make smoke          # Run GPUI native frameless window 2-frame smoke test
 
 > **Policy:** Update this section before every commit that touches `desktop/src/`, `desktop/Cargo.toml`, or `Makefile`. The `.githooks/pre-commit` hook blocks commits when code changes are staged without `PROJECT.md`.
 
-**Last Updated:** 2026-12-16 05:22 +06:00  
-**Overall Progress:** 100% (Fixed mid-download server stop UI freeze + added shadcn tooltips across controls)
+**Last Updated:** 2026-12-16 07:03 +06:00  
+**Overall Progress:** 100% (Replaced compact control text with embedded Lucide icons + tooltips across titlebar, tabs, buttons, stats, drop zone, and file cards)
 
 | Area | Deliverable | Status | Progress | Verification Notes |
 | --- | --- | --- | --- | --- |
@@ -89,7 +92,7 @@ make smoke          # Run GPUI native frameless window 2-frame smoke test
 | LAN Discovery | `desktop/src/network.rs` (LAN IPv4 priority, RFC 3986 URLs, clipboard path parser) | `[x]` Done | 100% | Unit tests passed (Wi-Fi/LAN priority, ASCII URL encoding, `file://` URI parsing) |
 | Axum Streamer | `desktop/src/server/` (`ShareState`, non-blocking `ServerController::stop`, `HEAD`, `ETag`, `If-Range`, `nosniff`) | `[x]` Done | 100% | Integration tests (incl. 8MB stalled-download stop `<250ms` + port rebind) + live `curl` verified |
 | Native GPUI UI | `desktop/src/ui/` (Custom titlebar, 6 themes, Mobile-8K layout, QR canvas, TextInput) | `[x]` Done | 100% | Unit tests + `make smoke` (debug & release binary) 2-frame render verified |
-| shadcn/ui & Motion | `components.rs`, Oklab gradients, `ButtonRadius`, `ShadcnTooltip`, web cursors, GPU animations | `[x]` Done | 100% | Verified with `make check` + `make smoke` (Zinc Dark -> Zinc Light, tooltips + shortcut badges) |
+| shadcn/ui & Motion | `components.rs`, `icons.rs`, Oklab gradients, `ButtonRadius`, `ShadcnTooltip`, web cursors, GPU animations | `[x]` Done | 100% | Embedded Lucide SVGs (18 icons, ~8 KB, ISC/MIT) with tooltips verified in Dark/Light screenshots + `make check` + `make smoke` |
 | Icons & Packaging | `scripts/generate_icons.py`, `.ico`/`.png`/`.svg`, `build.rs`, `app.rc`, `.desktop`, `Info.plist` | `[x]` Done | 100% | 7-size `.ico`, valid `Info.plist`, X11/Wayland runtime icon test passed |
 | CI/CD Release | `.github/workflows/release.yml` (Linux/Win/macOS x86_64 + ARM64) | `[x]` Done | 100% | YAML + 6-target tag-based release matrix verified (`v*` tags) |
 | Tooling & Rules | `Makefile`, `COMMIT_RULES.md`, `.githooks/`, `.pre-commit-config.yaml` | `[x]` Done | 100% | `core.hooksPath=.githooks`; `pre-commit` & `commit-msg` verified on commits |
